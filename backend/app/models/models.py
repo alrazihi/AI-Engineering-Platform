@@ -127,6 +127,16 @@ class ToolCallStatus(str, enum.Enum):
     REJECTED = "rejected"
 
 
+class AgentRole(str, enum.Enum):
+    """Specialized agent roles."""
+    ARCHITECTURE = "architecture"
+    IMPLEMENTATION = "implementation"
+    TESTING = "testing"
+    DEBUGGING = "debugging"
+    CODE_REVIEW = "code_review"
+    GENERAL = "general"
+
+
 class ConversationRole(str, enum.Enum):
     """Conversation message roles."""
     SYSTEM = "system"
@@ -802,6 +812,11 @@ class AgentTask(UUIDMixin, TimestampMixin, Base):
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     task_type: Mapped[str] = mapped_column(String(100), default="general", nullable=False)
+    agent_role: Mapped[AgentRole] = mapped_column(
+        Enum(AgentRole, native_enum=False),
+        default=AgentRole.GENERAL,
+        nullable=False,
+    )
     status: Mapped[AgentTaskStatus] = mapped_column(
         Enum(AgentTaskStatus, native_enum=False),
         default=AgentTaskStatus.PENDING,
@@ -886,9 +901,13 @@ class AgentExecution(UUIDMixin, TimestampMixin, Base):
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     tokens_used: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     cost: Mapped[float] = mapped_column(default=0.0, nullable=False)
+    workspace_path: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
 
     task: Mapped[AgentTask] = relationship(back_populates="executions")
     plan: Mapped[Optional[AgentPlan]] = relationship()
+    checkpoints: Mapped[list["AgentCheckpoint"]] = relationship(
+        back_populates="execution", cascade="all, delete-orphan"
+    )
     tool_calls: Mapped[list[AgentToolCall]] = relationship(
         back_populates="execution", cascade="all, delete-orphan"
     )
@@ -915,6 +934,7 @@ class AgentStep(UUIDMixin, TimestampMixin, Base):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     tool: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     parameters: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    attempt: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     status: Mapped[AgentStepStatus] = mapped_column(
         Enum(AgentStepStatus, native_enum=False),
         default=AgentStepStatus.PENDING,
@@ -986,6 +1006,24 @@ class AgentToolCall(UUIDMixin, TimestampMixin, Base):
     execution: Mapped[AgentExecution] = relationship(back_populates="tool_calls")
     step: Mapped[Optional[AgentStep]] = relationship(back_populates="tool_calls")
     approved_by: Mapped[Optional[User]] = relationship()
+
+
+class AgentCheckpoint(UUIDMixin, TimestampMixin, Base):
+    """Snapshot of execution state for checkpoint/resume support."""
+
+    __tablename__ = "agent_checkpoints"
+
+    execution_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("agent_executions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    step_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    execution: Mapped[AgentExecution] = relationship(back_populates="checkpoints")
 
 
 # ============================================================================
