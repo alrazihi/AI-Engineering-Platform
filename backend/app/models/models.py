@@ -1,0 +1,1429 @@
+"""
+Database models for AI Engineering Platform.
+
+This module contains all SQLAlchemy 2.0 models organized by domain.
+"""
+
+from __future__ import annotations
+
+import enum
+import uuid
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Optional
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    mapped_column,
+    relationship,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+
+class Base(DeclarativeBase):
+    """Base class for all models."""
+
+    pass
+
+
+# ============================================================================
+# Enums
+# ============================================================================
+
+class UserRole(str, enum.Enum):
+    """Global user roles."""
+    USER = "user"
+    ADMIN = "admin"
+    SUPER_ADMIN = "super_admin"
+
+
+class OrganizationRole(str, enum.Enum):
+    """Organization membership roles."""
+    OWNER = "owner"
+    ADMIN = "admin"
+    MEMBER = "member"
+    VIEWER = "viewer"
+
+
+class WorkspaceRole(str, enum.Enum):
+    """Workspace membership roles."""
+    OWNER = "owner"
+    ADMIN = "admin"
+    MEMBER = "member"
+    VIEWER = "viewer"
+
+
+class ProjectRole(str, enum.Enum):
+    """Project membership roles."""
+    OWNER = "owner"
+    ADMIN = "admin"
+    DEVELOPER = "developer"
+    VIEWER = "viewer"
+
+
+class RepositoryProvider(str, enum.Enum):
+    """Git repository providers."""
+    GITHUB = "github"
+    GITLAB = "gitlab"
+    BITBUCKET = "bitbucket"
+    AZURE_DEVOPS = "azure_devops"
+    GENERIC = "generic"
+
+
+class RepositorySyncStatus(str, enum.Enum):
+    """Repository synchronization status."""
+    PENDING = "pending"
+    CLONING = "cloning"
+    INDEXING = "indexing"
+    READY = "ready"
+    ERROR = "error"
+    OUTDATED = "outdated"
+
+
+class AgentTaskStatus(str, enum.Enum):
+    """Agent task execution status."""
+    PENDING = "pending"
+    PLANNING = "planning"
+    RUNNING = "running"
+    WAITING_APPROVAL = "waiting_approval"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class AgentStepStatus(str, enum.Enum):
+    """Agent step execution status."""
+    PENDING = "pending"
+    RUNNING = "running"
+    WAITING_APPROVAL = "waiting_approval"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
+
+class ToolCallStatus(str, enum.Enum):
+    """Tool call status."""
+    PENDING = "pending"
+    EXECUTING = "executing"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    REJECTED = "rejected"
+
+
+class ConversationRole(str, enum.Enum):
+    """Conversation message roles."""
+    SYSTEM = "system"
+    USER = "user"
+    ASSISTANT = "assistant"
+    TOOL = "tool"
+
+
+class ProviderType(str, enum.Enum):
+    """LLM provider types."""
+    OPENAI = "openai"
+    ANTHROPIC = "anthropic"
+    GOOGLE = "google"
+    COHERE = "cohere"
+    MISTRAL = "mistral"
+    LOCAL = "local"
+    CUSTOM = "custom"
+
+
+class AuditAction(str, enum.Enum):
+    """Audit log actions."""
+    # Auth
+    LOGIN = "login"
+    LOGOUT = "logout"
+    REGISTER = "register"
+    PASSWORD_RESET = "password_reset"
+    MFA_ENABLED = "mfa_enabled"
+    MFA_DISABLED = "mfa_disabled"
+    # Organization
+    ORG_CREATE = "org_create"
+    ORG_UPDATE = "org_update"
+    ORG_DELETE = "org_delete"
+    ORG_MEMBER_INVITE = "org_member_invite"
+    ORG_MEMBER_REMOVE = "org_member_remove"
+    ORG_MEMBER_ROLE_CHANGE = "org_member_role_change"
+    # Workspace
+    WORKSPACE_CREATE = "workspace_create"
+    WORKSPACE_UPDATE = "workspace_update"
+    WORKSPACE_DELETE = "workspace_delete"
+    # Project
+    PROJECT_CREATE = "project_create"
+    PROJECT_UPDATE = "project_update"
+    PROJECT_DELETE = "project_delete"
+    PROJECT_MEMBER_ADD = "project_member_add"
+    PROJECT_MEMBER_REMOVE = "project_member_remove"
+    PROJECT_MEMBER_ROLE_CHANGE = "project_member_role_change"
+    # Repository
+    REPO_CONNECT = "repo_connect"
+    REPO_DISCONNECT = "repo_disconnect"
+    REPO_SYNC = "repo_sync"
+    # Agent
+    AGENT_TASK_CREATE = "agent_task_create"
+    AGENT_TASK_START = "agent_task_start"
+    AGENT_TASK_COMPLETE = "agent_task_complete"
+    AGENT_TASK_FAIL = "agent_task_fail"
+    AGENT_TOOL_APPROVE = "agent_tool_approve"
+    AGENT_TOOL_REJECT = "agent_tool_reject"
+    # Git
+    GIT_COMMIT = "git_commit"
+    GIT_PUSH = "git_push"
+    GIT_PULL = "git_pull"
+    GIT_MERGE = "git_merge"
+    PR_CREATE = "pr_create"
+    PR_MERGE = "pr_merge"
+    PR_CLOSE = "pr_close"
+    # Provider
+    PROVIDER_ADD = "provider_add"
+    PROVIDER_UPDATE = "provider_update"
+    PROVIDER_DELETE = "provider_delete"
+    # Settings
+    SETTINGS_CHANGE = "settings_change"
+
+
+# ============================================================================
+# Mixins
+# ============================================================================
+
+class TimestampMixin:
+    """Mixin for created_at and updated_at timestamps."""
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class UUIDMixin:
+    """Mixin for UUID primary key."""
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+
+
+# ============================================================================
+# Core Models
+# ============================================================================
+
+class User(UUIDMixin, TimestampMixin, Base):
+    """User account."""
+
+    __tablename__ = "users"
+
+    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
+    username: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    full_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    avatar_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    bio: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    role: Mapped[UserRole] = mapped_column(
+        Enum(UserRole, native_enum=False),
+        default=UserRole.USER,
+        nullable=False,
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    email_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    mfa_secret: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    preferences: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+    # Relationships
+    organization_memberships: Mapped[list[OrganizationMember]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    workspace_memberships: Mapped[list[WorkspaceMember]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    project_memberships: Mapped[list[ProjectMember]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    sessions: Mapped[list[UserSession]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    api_keys: Mapped[list[APIKey]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    audit_logs: Mapped[list[AuditLog]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    conversations: Mapped[list[Conversation]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    agent_tasks: Mapped[list[AgentTask]] = relationship(
+        back_populates="creator", cascade="all, delete-orphan"
+    )
+
+
+class UserSession(UUIDMixin, TimestampMixin, Base):
+    """User session for token management."""
+
+    __tablename__ = "user_sessions"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    refresh_token_hash: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    user_agent: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    ip_address: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    user: Mapped[User] = relationship(back_populates="sessions")
+
+    __table_args__ = (
+        Index("ix_user_sessions_user_expires", "user_id", "expires_at"),
+    )
+
+
+class APIKey(UUIDMixin, TimestampMixin, Base):
+    """API key for programmatic access."""
+
+    __tablename__ = "api_keys"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    key_hash: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    key_prefix: Mapped[str] = mapped_column(String(20), nullable=False)
+    scopes: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    user: Mapped[User] = relationship(back_populates="api_keys")
+
+
+# ============================================================================
+# Organization Models
+# ============================================================================
+
+class Organization(UUIDMixin, TimestampMixin, Base):
+    """Organization/team."""
+
+    __tablename__ = "organizations"
+
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    avatar_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    settings: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    billing_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    billing_plan: Mapped[str] = mapped_column(String(50), default="free", nullable=False)
+    billing_status: Mapped[str] = mapped_column(String(50), default="active", nullable=False)
+
+    # Relationships
+    members: Mapped[list[OrganizationMember]] = relationship(
+        back_populates="organization", cascade="all, delete-orphan"
+    )
+    workspaces: Mapped[list[Workspace]] = relationship(
+        back_populates="organization", cascade="all, delete-orphan"
+    )
+    providers: Mapped[list[ModelProvider]] = relationship(
+        back_populates="organization", cascade="all, delete-orphan"
+    )
+    audit_logs: Mapped[list[AuditLog]] = relationship(
+        back_populates="organization", cascade="all, delete-orphan"
+    )
+
+
+class OrganizationMember(UUIDMixin, TimestampMixin, Base):
+    """Organization membership."""
+
+    __tablename__ = "organization_members"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    role: Mapped[OrganizationRole] = mapped_column(
+        Enum(OrganizationRole, native_enum=False),
+        default=OrganizationRole.MEMBER,
+        nullable=False,
+    )
+    invited_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    invited_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    joined_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    organization: Mapped[Organization] = relationship(back_populates="members")
+    user: Mapped[User] = relationship(back_populates="organization_memberships")
+    invited_by: Mapped[Optional[User]] = relationship(foreign_keys=[invited_by_id])
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "user_id", name="uq_org_member"),
+    )
+
+
+class Workspace(UUIDMixin, TimestampMixin, Base):
+    """Workspace within an organization."""
+
+    __tablename__ = "workspaces"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    slug: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    settings: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+    organization: Mapped[Organization] = relationship(back_populates="workspaces")
+    members: Mapped[list[WorkspaceMember]] = relationship(
+        back_populates="workspace", cascade="all, delete-orphan"
+    )
+    projects: Mapped[list[Project]] = relationship(
+        back_populates="workspace", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "slug", name="uq_workspace_slug"),
+    )
+
+
+class WorkspaceMember(UUIDMixin, TimestampMixin, Base):
+    """Workspace membership."""
+
+    __tablename__ = "workspace_members"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    role: Mapped[WorkspaceRole] = mapped_column(
+        Enum(WorkspaceRole, native_enum=False),
+        default=WorkspaceRole.MEMBER,
+        nullable=False,
+    )
+
+    workspace: Mapped[Workspace] = relationship(back_populates="members")
+    user: Mapped[User] = relationship(back_populates="workspace_memberships")
+
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "user_id", name="uq_workspace_member"),
+    )
+
+
+# ============================================================================
+# Project Models
+# ============================================================================
+
+class Project(UUIDMixin, TimestampMixin, Base):
+    """Project within a workspace."""
+
+    __tablename__ = "projects"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    slug: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    avatar_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    settings: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    default_branch: Mapped[str] = mapped_column(String(100), default="main", nullable=False)
+    language: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    framework: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    build_command: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    test_command: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    dev_command: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    install_command: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    workspace: Mapped[Workspace] = relationship(back_populates="projects")
+    members: Mapped[list[ProjectMember]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
+    repositories: Mapped[list[Repository]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
+    conversations: Mapped[list[Conversation]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
+    agent_tasks: Mapped[list[AgentTask]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
+    memory_entries: Mapped[list[MemoryEntry]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
+    review_requests: Mapped[list[ReviewRequest]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "slug", name="uq_project_slug"),
+    )
+
+
+class ProjectMember(UUIDMixin, TimestampMixin, Base):
+    """Project membership."""
+
+    __tablename__ = "project_members"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    role: Mapped[ProjectRole] = mapped_column(
+        Enum(ProjectRole, native_enum=False),
+        default=ProjectRole.DEVELOPER,
+        nullable=False,
+    )
+
+    project: Mapped[Project] = relationship(back_populates="members")
+    user: Mapped[User] = relationship(back_populates="project_memberships")
+
+    __table_args__ = (
+        UniqueConstraint("project_id", "user_id", name="uq_project_member"),
+    )
+
+
+# ============================================================================
+# Repository Models
+# ============================================================================
+
+class Repository(UUIDMixin, TimestampMixin, Base):
+    """Git repository connection."""
+
+    __tablename__ = "repositories"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    provider: Mapped[RepositoryProvider] = mapped_column(
+        Enum(RepositoryProvider, native_enum=False),
+        nullable=False,
+    )
+    external_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    url: Mapped[str] = mapped_column(String(500), nullable=False)
+    clone_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    ssh_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    default_branch: Mapped[str] = mapped_column(String(100), default="main", nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_private: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    credentials_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    webhook_secret: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    webhook_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    sync_status: Mapped[RepositorySyncStatus] = mapped_column(
+        Enum(RepositorySyncStatus, native_enum=False),
+        default=RepositorySyncStatus.PENDING,
+        nullable=False,
+    )
+    sync_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    indexed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    commit_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    file_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    project: Mapped[Project] = relationship(back_populates="repositories")
+    indexed_files: Mapped[list[IndexedFile]] = relationship(
+        back_populates="repository", cascade="all, delete-orphan"
+    )
+    code_symbols: Mapped[list[CodeSymbol]] = relationship(
+        back_populates="repository", cascade="all, delete-orphan"
+    )
+    file_embeddings: Mapped[list[FileEmbedding]] = relationship(
+        back_populates="repository", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        UniqueConstraint("project_id", "provider", "external_id", name="uq_repo_external"),
+    )
+
+
+class IndexedFile(UUIDMixin, TimestampMixin, Base):
+    """Indexed file metadata."""
+
+    __tablename__ = "indexed_files"
+
+    repository_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("repositories.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    path: Mapped[str] = mapped_column(String(1000), nullable=False)
+    language: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    lines_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    encoding: Mapped[str] = mapped_column(String(20), default="utf-8", nullable=False)
+    is_binary: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_generated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    last_indexed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    repository: Mapped[Repository] = relationship(back_populates="indexed_files")
+    symbols: Mapped[list[CodeSymbol]] = relationship(
+        back_populates="file", cascade="all, delete-orphan"
+    )
+    embeddings: Mapped[list[FileEmbedding]] = relationship(
+        back_populates="file", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        UniqueConstraint("repository_id", "path", name="uq_indexed_file_path"),
+        Index("ix_indexed_files_repo_hash", "repository_id", "content_hash"),
+    )
+
+
+class CodeSymbol(UUIDMixin, TimestampMixin, Base):
+    """Extracted code symbol (function, class, etc.)."""
+
+    __tablename__ = "code_symbols"
+
+    repository_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("repositories.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("indexed_files.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    qualified_name: Mapped[str] = mapped_column(String(500), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(50), nullable=False, index=True)  # function, class, interface, etc.
+    signature: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    docstring: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    start_line: Mapped[int] = mapped_column(Integer, nullable=False)
+    end_line: Mapped[int] = mapped_column(Integer, nullable=False)
+    start_column: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    end_column: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_exported: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_async: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_generator: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    decorators: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    type_parameters: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    parameters: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
+    return_type: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    complexity: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+    repository: Mapped[Repository] = relationship(back_populates="code_symbols")
+    file: Mapped[IndexedFile] = relationship(back_populates="symbols")
+    references: Mapped[list[SymbolReference]] = relationship(
+        back_populates="symbol", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        Index("ix_code_symbols_repo_kind", "repository_id", "kind"),
+        Index("ix_code_symbols_qualified", "qualified_name"),
+    )
+
+
+class SymbolReference(UUIDMixin, TimestampMixin, Base):
+    """Reference to a symbol from another location."""
+
+    __tablename__ = "symbol_references"
+
+    symbol_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("code_symbols.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("indexed_files.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    reference_kind: Mapped[str] = mapped_column(String(50), nullable=False)  # import, call, inheritance, etc.
+    line: Mapped[int] = mapped_column(Integer, nullable=False)
+    column: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    context: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    symbol: Mapped[CodeSymbol] = relationship(back_populates="references")
+    file: Mapped[IndexedFile] = relationship()
+
+
+class FileEmbedding(UUIDMixin, TimestampMixin, Base):
+    """Vector embedding for file content."""
+
+    __tablename__ = "file_embeddings"
+
+    repository_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("repositories.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("indexed_files.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    chunk_text: Mapped[str] = mapped_column(Text, nullable=False)
+    start_line: Mapped[int] = mapped_column(Integer, nullable=False)
+    end_line: Mapped[int] = mapped_column(Integer, nullable=False)
+    embedding: Mapped[list[float]] = mapped_column(JSON, nullable=False)  # pgvector stores as JSON
+    model: Mapped[str] = mapped_column(String(100), nullable=False)
+    dimensions: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    repository: Mapped[Repository] = relationship(back_populates="file_embeddings")
+    file: Mapped[IndexedFile] = relationship(back_populates="embeddings")
+
+    __table_args__ = (
+        UniqueConstraint("file_id", "chunk_index", name="uq_file_embedding_chunk"),
+        Index("ix_file_embeddings_repo_model", "repository_id", "model"),
+    )
+
+
+# ============================================================================
+# Agent Models
+# ============================================================================
+
+class AgentTask(UUIDMixin, TimestampMixin, Base):
+    """Agent task definition and execution."""
+
+    __tablename__ = "agent_tasks"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    creator_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    task_type: Mapped[str] = mapped_column(String(100), default="general", nullable=False)
+    status: Mapped[AgentTaskStatus] = mapped_column(
+        Enum(AgentTaskStatus, native_enum=False),
+        default=AgentTaskStatus.PENDING,
+        nullable=False,
+        index=True,
+    )
+    priority: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    context: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    result: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_cost: Mapped[float] = mapped_column(default=0.0, nullable=False)
+    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+    project: Mapped[Project] = relationship(back_populates="agent_tasks")
+    creator: Mapped[User] = relationship(back_populates="agent_tasks")
+    plans: Mapped[list[AgentPlan]] = relationship(
+        back_populates="task", cascade="all, delete-orphan"
+    )
+    executions: Mapped[list[AgentExecution]] = relationship(
+        back_populates="task", cascade="all, delete-orphan"
+    )
+    steps: Mapped[list[AgentStep]] = relationship(
+        back_populates="task", cascade="all, delete-orphan"
+    )
+
+
+class AgentPlan(UUIDMixin, TimestampMixin, Base):
+    """Agent execution plan."""
+
+    __tablename__ = "agent_plans"
+
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("agent_tasks.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    steps: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    approved_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    task: Mapped[AgentTask] = relationship(back_populates="plans")
+    approved_by: Mapped[Optional[User]] = relationship()
+
+
+class AgentExecution(UUIDMixin, TimestampMixin, Base):
+    """Agent execution run."""
+
+    __tablename__ = "agent_executions"
+
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("agent_tasks.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    plan_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("agent_plans.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    status: Mapped[AgentTaskStatus] = mapped_column(
+        Enum(AgentTaskStatus, native_enum=False),
+        default=AgentTaskStatus.PENDING,
+        nullable=False,
+    )
+    current_step: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_steps: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    logs: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    tokens_used: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    cost: Mapped[float] = mapped_column(default=0.0, nullable=False)
+
+    task: Mapped[AgentTask] = relationship(back_populates="executions")
+    plan: Mapped[Optional[AgentPlan]] = relationship()
+    tool_calls: Mapped[list[AgentToolCall]] = relationship(
+        back_populates="execution", cascade="all, delete-orphan"
+    )
+
+
+class AgentStep(UUIDMixin, TimestampMixin, Base):
+    """Agent execution step."""
+
+    __tablename__ = "agent_steps"
+
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("agent_tasks.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    execution_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("agent_executions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    step_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    tool: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    parameters: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    status: Mapped[AgentStepStatus] = mapped_column(
+        Enum(AgentStepStatus, native_enum=False),
+        default=AgentStepStatus.PENDING,
+        nullable=False,
+    )
+    result: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    requires_approval: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    approved_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    tokens_used: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    cost: Mapped[float] = mapped_column(default=0.0, nullable=False)
+
+    task: Mapped[AgentTask] = relationship(back_populates="steps")
+    execution: Mapped[Optional[AgentExecution]] = relationship()
+    approved_by: Mapped[Optional[User]] = relationship()
+    tool_calls: Mapped[list[AgentToolCall]] = relationship(
+        back_populates="step", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        UniqueConstraint("task_id", "step_number", name="uq_agent_step_number"),
+    )
+
+
+class AgentToolCall(UUIDMixin, TimestampMixin, Base):
+    """Tool invocation during agent execution."""
+
+    __tablename__ = "agent_tool_calls"
+
+    execution_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("agent_executions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    step_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("agent_steps.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    tool_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    parameters: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    status: Mapped[ToolCallStatus] = mapped_column(
+        Enum(ToolCallStatus, native_enum=False),
+        default=ToolCallStatus.PENDING,
+        nullable=False,
+    )
+    result: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    requires_approval: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    approved_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    execution: Mapped[AgentExecution] = relationship(back_populates="tool_calls")
+    step: Mapped[Optional[AgentStep]] = relationship(back_populates="tool_calls")
+    approved_by: Mapped[Optional[User]] = relationship()
+
+
+# ============================================================================
+# Conversation Models
+# ============================================================================
+
+class Conversation(UUIDMixin, TimestampMixin, Base):
+    """Chat conversation."""
+
+    __tablename__ = "conversations"
+
+    project_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    model: Mapped[str] = mapped_column(String(100), nullable=False)
+    system_prompt: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    temperature: Mapped[float] = mapped_column(default=0.7, nullable=False)
+    max_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    is_pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+    project: Mapped[Optional[Project]] = relationship(back_populates="conversations")
+    user: Mapped[User] = relationship(back_populates="conversations")
+    messages: Mapped[list[Message]] = relationship(
+        back_populates="conversation", cascade="all, delete-orphan", order_by="Message.created_at"
+    )
+
+
+class Message(UUIDMixin, TimestampMixin, Base):
+    """Chat message."""
+
+    __tablename__ = "messages"
+
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    role: Mapped[ConversationRole] = mapped_column(
+        Enum(ConversationRole, native_enum=False),
+        nullable=False,
+    )
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    tool_calls: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
+    tool_call_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    model: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    tokens_input: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    tokens_output: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    cost: Mapped[float] = mapped_column(default=0.0, nullable=False)
+    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+    conversation: Mapped[Conversation] = relationship(back_populates="messages")
+
+    __table_args__ = (
+        Index("ix_messages_conversation_created", "conversation_id", "created_at"),
+    )
+
+
+# ============================================================================
+# Memory Models
+# ============================================================================
+
+class MemoryEntry(UUIDMixin, TimestampMixin, Base):
+    """Project memory/knowledge base entry."""
+
+    __tablename__ = "memory_entries"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    author_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    content_format: Mapped[str] = mapped_column(String(20), default="markdown", nullable=False)
+    tags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    entry_type: Mapped[str] = mapped_column(String(50), default="note", nullable=False)  # note, adr, doc, decision
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    parent_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("memory_entries.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    embeddings: Mapped[list[MemoryEmbedding]] = relationship(
+        back_populates="entry", cascade="all, delete-orphan"
+    )
+
+    project: Mapped[Project] = relationship(back_populates="memory_entries")
+    author: Mapped[User] = relationship()
+    parent: Mapped[Optional[MemoryEntry]] = relationship(remote_side="MemoryEntry.id")
+
+
+class MemoryEmbedding(UUIDMixin, TimestampMixin, Base):
+    """Vector embedding for memory entry."""
+
+    __tablename__ = "memory_embeddings"
+
+    entry_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("memory_entries.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    chunk_text: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding: Mapped[list[float]] = mapped_column(JSON, nullable=False)
+    model: Mapped[str] = mapped_column(String(100), nullable=False)
+
+    entry: Mapped[MemoryEntry] = relationship(back_populates="embeddings")
+
+    __table_args__ = (
+        UniqueConstraint("entry_id", "chunk_index", name="uq_memory_embedding_chunk"),
+    )
+
+
+# ============================================================================
+# Git & Review Models
+# ============================================================================
+
+class ReviewRequest(UUIDMixin, TimestampMixin, Base):
+    """Pull request / code review request."""
+
+    __tablename__ = "review_requests"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    author_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    source_branch: Mapped[str] = mapped_column(String(255), nullable=False)
+    target_branch: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(50), default="open", nullable=False)  # open, merged, closed, draft
+    is_draft: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    reviewers: Mapped[list[uuid.UUID]] = mapped_column(JSON, default=list, nullable=False)
+    approved_by: Mapped[list[uuid.UUID]] = mapped_column(JSON, default=list, nullable=False)
+    changes_requested_by: Mapped[list[uuid.UUID]] = mapped_column(JSON, default=list, nullable=False)
+    merged_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    merged_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    base_commit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    head_commit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+    project: Mapped[Project] = relationship(back_populates="review_requests")
+    author: Mapped[User] = relationship(foreign_keys=[author_id])
+    merged_by: Mapped[Optional[User]] = relationship(foreign_keys=[merged_by_id])
+    comments: Mapped[list[ReviewComment]] = relationship(
+        back_populates="review_request", cascade="all, delete-orphan"
+    )
+
+
+class ReviewComment(UUIDMixin, TimestampMixin, Base):
+    """Comment on a review request."""
+
+    __tablename__ = "review_comments"
+
+    review_request_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("review_requests.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    author_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    file_path: Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)
+    line_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    side: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)  # LEFT, RIGHT
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    is_resolved: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    resolved_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    parent_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("review_comments.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    suggestion: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    review_request: Mapped[ReviewRequest] = relationship(back_populates="comments")
+    author: Mapped[User] = relationship(foreign_keys=[author_id])
+    resolved_by: Mapped[Optional[User]] = relationship(foreign_keys=[resolved_by_id])
+    parent: Mapped[Optional[ReviewComment]] = relationship(remote_side="ReviewComment.id")
+
+
+# ============================================================================
+# Provider Models
+# ============================================================================
+
+class ModelProvider(UUIDMixin, TimestampMixin, Base):
+    """LLM provider configuration."""
+
+    __tablename__ = "model_providers"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    provider_type: Mapped[ProviderType] = mapped_column(
+        Enum(ProviderType, native_enum=False),
+        nullable=False,
+    )
+    api_base_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    api_key_encrypted: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    models: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
+    default_model: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    priority: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    rate_limit_rpm: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    rate_limit_tpm: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    monthly_budget: Mapped[Optional[float]] = mapped_column(nullable=True)
+    current_month_spend: Mapped[float] = mapped_column(default=0.0, nullable=False)
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    organization: Mapped[Organization] = relationship(back_populates="providers")
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "name", name="uq_provider_name"),
+    )
+
+
+# ============================================================================
+# Audit & Monitoring Models
+# ============================================================================
+
+class AuditLog(UUIDMixin, TimestampMixin, Base):
+    """Audit log for security and compliance."""
+
+    __tablename__ = "audit_logs"
+
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    organization_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    action: Mapped[AuditAction] = mapped_column(
+        Enum(AuditAction, native_enum=False),
+        nullable=False,
+        index=True,
+    )
+    resource_type: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    resource_id: Mapped[Optional[uuid.UUID]] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    details: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    ip_address: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
+    user_agent: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    success: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    user: Mapped[Optional[User]] = relationship(back_populates="audit_logs")
+    organization: Mapped[Optional[Organization]] = relationship(back_populates="audit_logs")
+
+    __table_args__ = (
+        Index("ix_audit_logs_org_action_time", "organization_id", "action", "created_at"),
+        Index("ix_audit_logs_user_action_time", "user_id", "action", "created_at"),
+    )
+
+
+class UsageMetric(UUIDMixin, TimestampMixin, Base):
+    """Usage metrics for billing and monitoring."""
+
+    __tablename__ = "usage_metrics"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    project_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    provider_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("model_providers.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    metric_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True)  # tokens, requests, cost, time
+    metric_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    value: Mapped[float] = mapped_column(default=0.0, nullable=False)
+    unit: Mapped[str] = mapped_column(String(20), default="count", nullable=False)
+    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+        index=True,
+    )
+
+    organization: Mapped[Organization] = relationship()
+    project: Mapped[Optional[Project]] = relationship()
+    user: Mapped[Optional[User]] = relationship()
+    provider: Mapped[Optional[ModelProvider]] = relationship()
+
+    __table_args__ = (
+        Index("ix_usage_metrics_org_type_time", "organization_id", "metric_type", "recorded_at"),
+        Index("ix_usage_metrics_project_type_time", "project_id", "metric_type", "recorded_at"),
+    )
+
+
+# ============================================================================
+# Terminal/Execution Models
+# ============================================================================
+
+class ExecutionEnvironment(UUIDMixin, TimestampMixin, Base):
+    """Docker execution environment configuration."""
+
+    __tablename__ = "execution_environments"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    image: Mapped[str] = mapped_column(String(500), nullable=False)
+    dockerfile: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    environment_variables: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    working_directory: Mapped[str] = mapped_column(String(500), default="/workspace", nullable=False)
+    cpu_limit: Mapped[float] = mapped_column(default=2.0, nullable=False)
+    memory_limit_mb: Mapped[int] = mapped_column(default=4096, nullable=False)
+    disk_limit_mb: Mapped[int] = mapped_column(default=10240, nullable=False)
+    network_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    gpu_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    timeout_seconds: Mapped[int] = mapped_column(default=300, nullable=False)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    status: Mapped[str] = mapped_column(String(50), default="stopped", nullable=False)
+    container_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+    project: Mapped[Project] = relationship()
+    sessions: Mapped[list[TerminalSession]] = relationship(
+        back_populates="environment", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        UniqueConstraint("project_id", "name", name="uq_env_name"),
+    )
+
+
+class TerminalSession(UUIDMixin, TimestampMixin, Base):
+    """Terminal session."""
+
+    __tablename__ = "terminal_sessions"
+
+    environment_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("execution_environments.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    shell: Mapped[str] = mapped_column(String(50), default="bash", nullable=False)
+    cols: Mapped[int] = mapped_column(Integer, default=80, nullable=False)
+    rows: Mapped[int] = mapped_column(Integer, default=24, nullable=False)
+    status: Mapped[str] = mapped_column(String(50), default="active", nullable=False)
+    pid: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    environment: Mapped[ExecutionEnvironment] = relationship(back_populates="sessions")
+    user: Mapped[User] = relationship()
+    commands: Mapped[list[TerminalCommand]] = relationship(
+        back_populates="session", cascade="all, delete-orphan"
+    )
+
+
+class TerminalCommand(UUIDMixin, TimestampMixin, Base):
+    """Executed terminal command."""
+
+    __tablename__ = "terminal_commands"
+
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("terminal_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    command: Mapped[str] = mapped_column(Text, nullable=False)
+    exit_code: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    output: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    error_output: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    session: Mapped[TerminalSession] = relationship(back_populates="commands")
+
+    __table_args__ = (
+        Index("ix_terminal_commands_session_time", "session_id", "started_at"),
+    )

@@ -1,0 +1,140 @@
+import axios, { AxiosInstance, InternalAxiosRequestConfig } from 'axios'
+
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
+
+class ApiService {
+  private client: AxiosInstance
+
+  constructor() {
+    this.client = axios.create({
+      baseURL: API_BASE_URL,
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      withCredentials: true,
+    })
+
+    // Request interceptor to add auth token
+    this.client.interceptors.request.use(
+      (config: InternalAxiosRequestConfig) => {
+        const token = localStorage.getItem('access_token')
+        if (token && config.headers) {
+          config.headers.Authorization = `Bearer ${token}`
+        }
+        return config
+      },
+      (error) => Promise.reject(error)
+    )
+
+    // Response interceptor for token refresh
+    this.client.interceptors.response.use(
+      (response) => response,
+      async (error) => {
+        const originalRequest = error.config
+
+        if (error.response?.status === 401 && !originalRequest._retry) {
+          originalRequest._retry = true
+
+          try {
+            const refreshToken = localStorage.getItem('refresh_token')
+            if (refreshToken) {
+              const response = await axios.post(
+                `${API_BASE_URL}/auth/refresh`,
+                { refresh_token: refreshToken },
+                { withCredentials: true }
+              )
+
+              const { access_token, refresh_token } = response.data
+              localStorage.setItem('access_token', access_token)
+              if (refresh_token) {
+                localStorage.setItem('refresh_token', refresh_token)
+              }
+
+              originalRequest.headers.Authorization = `Bearer ${access_token}`
+              return this.client(originalRequest)
+            }
+          } catch (refreshError) {
+            // Refresh failed, redirect to login
+            localStorage.removeItem('access_token')
+            localStorage.removeItem('refresh_token')
+            window.location.href = '/login'
+            return Promise.reject(refreshError)
+          }
+        }
+
+        return Promise.reject(error)
+      }
+    )
+  }
+
+  // Auth
+  async login(email: string, password: string, rememberMe = false) {
+    const response = await this.client.post('/auth/login', { email, password, remember_me: rememberMe })
+    return response.data
+  }
+
+  async register(data: { email: string; username: string; password: string; full_name?: string }) {
+    const response = await this.client.post('/auth/register', data)
+    return response.data
+  }
+
+  async logout() {
+    const response = await this.client.post('/auth/logout')
+    return response.data
+  }
+
+  async getCurrentUser() {
+    const response = await this.client.get('/users/me')
+    return response.data
+  }
+
+  // Organizations
+  async getOrganizations() {
+    const response = await this.client.get('/organizations')
+    return response.data
+  }
+
+  async createOrganization(data: { name: string; slug: string; description?: string }) {
+    const response = await this.client.post('/organizations', data)
+    return response.data
+  }
+
+  // Workspaces
+  async getWorkspaces(organizationId: string) {
+    const response = await this.client.get(`/organizations/${organizationId}/workspaces`)
+    return response.data
+  }
+
+  async createWorkspace(organizationId: string, data: { name: string; slug: string; description?: string }) {
+    const response = await this.client.post(`/organizations/${organizationId}/workspaces`, data)
+    return response.data
+  }
+
+  // Projects
+  async getProjects(workspaceId: string) {
+    const response = await this.client.get(`/workspaces/${workspaceId}/projects`)
+    return response.data
+  }
+
+  async createProject(workspaceId: string, data: { name: string; slug: string; description?: string }) {
+    const response = await this.client.post(`/workspaces/${workspaceId}/projects`, data)
+    return response.data
+  }
+
+  async getProject(projectId: string) {
+    const response = await this.client.get(`/projects/${projectId}`)
+    return response.data
+  }
+
+  // Generic request method
+  async request<T>(method: string, url: string, data?: unknown): Promise<T> {
+    const response = await this.client.request({ method, url, data })
+    return response.data
+  }
+
+  getClient() {
+    return this.client
+  }
+}
+
+export const api = new ApiService()

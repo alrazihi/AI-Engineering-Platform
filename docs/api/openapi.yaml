@@ -1,0 +1,4989 @@
+openapi: 3.1.0
+info:
+  title: AI Engineering Platform API
+  version: 1.0.0
+  description: |
+    REST API for the AI Engineering Platform - a browser-accessible AI development workspace.
+    
+    ## Authentication
+    All endpoints (except auth) require a valid JWT access token in the Authorization header:
+    ```
+    Authorization: Bearer <access_token>
+    ```
+    
+    Access tokens expire in 15 minutes. Use the refresh token endpoint to obtain a new access token.
+    
+    ## Rate Limiting
+    - 100 requests/minute per user (authenticated)
+    - 20 requests/minute per IP (unauthenticated)
+    - Rate limit headers: `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`
+    
+    ## Pagination
+    List endpoints support cursor-based pagination:
+    - `cursor`: Opaque cursor for next page
+    - `limit`: Max items per page (default: 50, max: 100)
+    
+    ## Error Format
+    Errors follow RFC 7807 Problem Details:
+    ```json
+    {
+      "type": "https://ai-platform.local/errors/validation-error",
+      "title": "Validation Error",
+      "status": 422,
+      "detail": "Invalid input",
+      "instance": "/api/v1/projects",
+      "errors": [
+        {"field": "name", "message": "Name is required"}
+      ]
+    }
+    ```
+    
+    ## Versioning
+    API version in URL path: `/api/v1/`
+    Breaking changes only in new major versions.
+    
+    ## WebSocket Endpoints
+    Real-time features use WebSocket connections:
+    - Terminal: `ws://host/api/v1/terminal/{session_id}`
+    - Agent: `ws://host/api/v1/agents/{task_id}/stream`
+    - Editor: `ws://host/api/v1/editor/{file_id}`
+  contact:
+    name: AI Engineering Platform Team
+    email: api@ai-platform.local
+  license:
+    name: Proprietary
+    url: https://ai-platform.local/license
+
+servers:
+  - url: http://localhost:8000/api/v1
+    description: Local development server
+  - url: https://api.ai-platform.local/v1
+    description: Production server
+
+security:
+  - BearerAuth: []
+  - CookieAuth: []
+
+tags:
+  - name: Authentication
+    description: User authentication and session management
+  - name: Users
+    description: User profile and settings
+  - name: Organizations
+    description: Organization management
+  - name: Workspaces
+    description: Workspace management within organizations
+  - name: Projects
+    description: Project and repository management
+  - name: Repositories
+    description: Git repository operations
+  - name: Indexing
+    description: Repository indexing and code intelligence
+  - name: Assistant
+    description: AI chat assistant
+  - name: Agents
+    description: Autonomous agent orchestration
+  - name: Editor
+    description: Code editor operations
+  - name: Terminal
+    description: Terminal and command execution
+  - name: Git
+    description: Git operations and source control
+  - name: Reviews
+    description: Code review and pull requests
+  - name: Memory
+    description: Project memory and documentation
+  - name: Providers
+    description: AI model provider management
+  - name: Monitoring
+    description: Usage metrics and audit logs
+  - name: Admin
+    description: System administration
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT access token in Authorization header
+    CookieAuth:
+      type: apiKey
+      in: cookie
+      name: refresh_token
+      description: HttpOnly refresh token cookie
+
+  parameters:
+    CursorParam:
+      name: cursor
+      in: query
+      description: Pagination cursor
+      schema:
+        type: string
+    LimitParam:
+      name: limit
+      in: query
+      description: Maximum items per page
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    OrganizationIdParam:
+      name: organization_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Organization UUID
+    WorkspaceIdParam:
+      name: workspace_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Workspace UUID
+    ProjectIdParam:
+      name: project_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Project UUID
+    RepositoryIdParam:
+      name: repository_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Repository UUID
+    TaskIdParam:
+      name: task_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Agent task UUID
+
+  schemas:
+    # ========================================================================
+    # Common Schemas
+    # ========================================================================
+    Error:
+      type: object
+      required: [type, title, status, detail, instance]
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/ValidationError'
+
+    ValidationError:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+        code:
+          type: string
+
+    PaginatedResponse:
+      type: object
+      required: [items, next_cursor, has_more]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+        next_cursor:
+          type: string
+          nullable: true
+        has_more:
+          type: boolean
+        total_count:
+          type: integer
+          nullable: true
+
+    UUID:
+      type: string
+      format: uuid
+      example: "550e8400-e29b-41d4-a716-446655440000"
+
+    Timestamp:
+      type: string
+      format: date-time
+      example: "2026-12-17T12:00:00Z"
+
+    # ========================================================================
+    # Authentication Schemas
+    # ========================================================================
+    RegisterRequest:
+      type: object
+      required: [email, username, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        username:
+          type: string
+          minLength: 3
+          maxLength: 100
+          pattern: '^[a-zA-Z0-9_-]+$'
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+        full_name:
+          type: string
+          maxLength: 255
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+        remember_me:
+          type: boolean
+          default: false
+        mfa_code:
+          type: string
+          pattern: '^\d{6}$'
+
+    TokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          description: Seconds until expiration
+        refresh_token:
+          type: string
+          description: Only returned when remember_me=true or for API clients
+
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+
+    PasswordResetRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+
+    PasswordResetConfirm:
+      type: object
+      required: [token, password]
+      properties:
+        token:
+          type: string
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+
+    EmailVerificationRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+
+    MFASetupResponse:
+      type: object
+      required: [secret, qr_code, recovery_codes]
+      properties:
+        secret:
+          type: string
+        qr_code:
+          type: string
+          format: uri
+        recovery_codes:
+          type: array
+          items:
+            type: string
+
+    MFAVerifyRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          pattern: '^\d{6}$'
+
+    OAuth2AuthorizeResponse:
+      type: object
+      required: [url, state]
+      properties:
+        url:
+          type: string
+          format: uri
+        state:
+          type: string
+
+    # ========================================================================
+    # User Schemas
+    # ========================================================================
+    User:
+      type: object
+      required: [id, email, username, role, is_active, is_verified, created_at, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        email:
+          type: string
+          format: email
+        username:
+          type: string
+        full_name:
+          type: string
+          nullable: true
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
+        bio:
+          type: string
+          nullable: true
+        role:
+          type: string
+          enum: [user, admin, super_admin]
+        is_active:
+          type: boolean
+        is_verified:
+          type: boolean
+        last_login_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        email_verified_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        mfa_enabled:
+          type: boolean
+        preferences:
+          type: object
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    UserUpdate:
+      type: object
+      properties:
+        full_name:
+          type: string
+          maxLength: 255
+          nullable: true
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
+        bio:
+          type: string
+          nullable: true
+        preferences:
+          type: object
+
+    UserSession:
+      type: object
+      required: [id, user_id, user_agent, ip_address, expires_at, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        user_id:
+          $ref: '#/components/schemas/UUID'
+        user_agent:
+          type: string
+          nullable: true
+        ip_address:
+          type: string
+          nullable: true
+        expires_at:
+          $ref: '#/components/schemas/Timestamp'
+        revoked_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    APIKey:
+      type: object
+      required: [id, name, key_prefix, scopes, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        name:
+          type: string
+        key_prefix:
+          type: string
+        scopes:
+          type: array
+          items:
+            type: string
+        expires_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        last_used_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        revoked_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    APIKeyCreate:
+      type: object
+      required: [name, scopes]
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        scopes:
+          type: array
+          items:
+            type: string
+        expires_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+
+    APIKeyResponse:
+      allOf:
+        - $ref: '#/components/schemas/APIKey'
+        - type: object
+          required: [key]
+          properties:
+            key:
+              type: string
+              description: Only returned on creation
+
+    # ========================================================================
+    # Organization Schemas
+    # ========================================================================
+    Organization:
+      type: object
+      required: [id, name, slug, billing_plan, billing_status, created_at, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        name:
+          type: string
+        slug:
+          type: string
+        description:
+          type: string
+          nullable: true
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
+        settings:
+          type: object
+        billing_email:
+          type: string
+          format: email
+          nullable: true
+        billing_plan:
+          type: string
+        billing_status:
+          type: string
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    OrganizationCreate:
+      type: object
+      required: [name, slug]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        slug:
+          type: string
+          minLength: 3
+          maxLength: 100
+          pattern: '^[a-z0-9-]+$'
+        description:
+          type: string
+          nullable: true
+        billing_email:
+          type: string
+          format: email
+          nullable: true
+
+    OrganizationUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 255
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
+        settings:
+          type: object
+          nullable: true
+        billing_email:
+          type: string
+          format: email
+          nullable: true
+
+    OrganizationMember:
+      type: object
+      required: [id, organization_id, user_id, role, invited_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        organization_id:
+          $ref: '#/components/schemas/UUID'
+        user_id:
+          $ref: '#/components/schemas/UUID'
+        user:
+          $ref: '#/components/schemas/User'
+        role:
+          type: string
+          enum: [owner, admin, member, viewer]
+        invited_by_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        invited_at:
+          $ref: '#/components/schemas/Timestamp'
+        joined_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+
+    OrganizationMemberInvite:
+      type: object
+      required: [email, role]
+      properties:
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [admin, member, viewer]
+          default: member
+
+    OrganizationMemberUpdate:
+      type: object
+      required: [role]
+      properties:
+        role:
+          type: string
+          enum: [admin, member, viewer]
+
+    # ========================================================================
+    # Workspace Schemas
+    # ========================================================================
+    Workspace:
+      type: object
+      required: [id, organization_id, name, slug, created_at, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        organization_id:
+          $ref: '#/components/schemas/UUID'
+        name:
+          type: string
+        slug:
+          type: string
+        description:
+          type: string
+          nullable: true
+        settings:
+          type: object
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    WorkspaceCreate:
+      type: object
+      required: [name, slug]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        slug:
+          type: string
+          minLength: 3
+          maxLength: 100
+          pattern: '^[a-z0-9-]+$'
+        description:
+          type: string
+          nullable: true
+
+    WorkspaceUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 255
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        settings:
+          type: object
+          nullable: true
+
+    WorkspaceMember:
+      type: object
+      required: [id, workspace_id, user_id, role]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        workspace_id:
+          $ref: '#/components/schemas/UUID'
+        user_id:
+          $ref: '#/components/schemas/UUID'
+        user:
+          $ref: '#/components/schemas/User'
+        role:
+          type: string
+          enum: [owner, admin, member, viewer]
+
+    WorkspaceMemberUpdate:
+      type: object
+      required: [role]
+      properties:
+        role:
+          type: string
+          enum: [admin, member, viewer]
+
+    # ========================================================================
+    # Project Schemas
+    # ========================================================================
+    Project:
+      type: object
+      required: [id, workspace_id, name, slug, default_branch, is_archived, created_at, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        workspace_id:
+          $ref: '#/components/schemas/UUID'
+        name:
+          type: string
+        slug:
+          type: string
+        description:
+          type: string
+          nullable: true
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
+        settings:
+          type: object
+        default_branch:
+          type: string
+        language:
+          type: string
+          nullable: true
+        framework:
+          type: string
+          nullable: true
+        build_command:
+          type: string
+          nullable: true
+        test_command:
+          type: string
+          nullable: true
+        dev_command:
+          type: string
+          nullable: true
+        install_command:
+          type: string
+          nullable: true
+        is_archived:
+          type: boolean
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    ProjectCreate:
+      type: object
+      required: [name, slug]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        slug:
+          type: string
+          minLength: 3
+          maxLength: 100
+          pattern: '^[a-z0-9-]+$'
+        description:
+          type: string
+          nullable: true
+        language:
+          type: string
+          nullable: true
+        framework:
+          type: string
+          nullable: true
+
+    ProjectUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 255
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
+        settings:
+          type: object
+          nullable: true
+        default_branch:
+          type: string
+          nullable: true
+        language:
+          type: string
+          nullable: true
+        framework:
+          type: string
+          nullable: true
+        build_command:
+          type: string
+          nullable: true
+        test_command:
+          type: string
+          nullable: true
+        dev_command:
+          type: string
+          nullable: true
+        install_command:
+          type: string
+          nullable: true
+        is_archived:
+          type: boolean
+          nullable: true
+
+    ProjectMember:
+      type: object
+      required: [id, project_id, user_id, role]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        project_id:
+          $ref: '#/components/schemas/UUID'
+        user_id:
+          $ref: '#/components/schemas/UUID'
+        user:
+          $ref: '#/components/schemas/User'
+        role:
+          type: string
+          enum: [owner, admin, developer, viewer]
+
+    ProjectMemberAdd:
+      type: object
+      required: [user_id, role]
+      properties:
+        user_id:
+          $ref: '#/components/schemas/UUID'
+        role:
+          type: string
+          enum: [admin, developer, viewer]
+          default: developer
+
+    ProjectMemberUpdate:
+      type: object
+      required: [role]
+      properties:
+        role:
+          type: string
+          enum: [admin, developer, viewer]
+
+    # ========================================================================
+    # Repository Schemas
+    # ========================================================================
+    Repository:
+      type: object
+      required: [id, project_id, provider, external_id, name, full_name, url, clone_url, default_branch, is_private, sync_status, created_at, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        project_id:
+          $ref: '#/components/schemas/UUID'
+        provider:
+          type: string
+          enum: [github, gitlab, bitbucket, azure_devops, generic]
+        external_id:
+          type: string
+        name:
+          type: string
+        full_name:
+          type: string
+        url:
+          type: string
+          format: uri
+        clone_url:
+          type: string
+          format: uri
+        ssh_url:
+          type: string
+          format: uri
+          nullable: true
+        default_branch:
+          type: string
+        description:
+          type: string
+          nullable: true
+        is_private:
+          type: boolean
+        sync_status:
+          type: string
+          enum: [pending, cloning, indexing, ready, error, outdated]
+        sync_error:
+          type: string
+          nullable: true
+        last_synced_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        indexed_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        commit_count:
+          type: integer
+        file_count:
+          type: integer
+        size_bytes:
+          type: integer
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    RepositoryConnect:
+      type: object
+      required: [provider, url]
+      properties:
+        provider:
+          type: string
+          enum: [github, gitlab, bitbucket, azure_devops, generic]
+        url:
+          type: string
+          format: uri
+        credentials:
+          type: object
+          description: Provider-specific credentials (token, ssh key, etc.)
+          nullable: true
+        default_branch:
+          type: string
+          default: main
+
+    RepositorySyncResponse:
+      type: object
+      required: [status, message]
+      properties:
+        status:
+          type: string
+          enum: [pending, cloning, indexing, ready, error]
+        message:
+          type: string
+        commit_count:
+          type: integer
+        file_count:
+          type: integer
+
+    Branch:
+      type: object
+      required: [name, commit_sha, is_default]
+      properties:
+        name:
+          type: string
+        commit_sha:
+          type: string
+        is_default:
+          type: boolean
+        is_remote:
+          type: boolean
+        last_commit:
+          $ref: '#/components/schemas/Commit'
+
+    Commit:
+      type: object
+      required: [sha, message, author, timestamp]
+      properties:
+        sha:
+          type: string
+        short_sha:
+          type: string
+        message:
+          type: string
+        author:
+          type: object
+          required: [name, email]
+          properties:
+            name:
+              type: string
+            email:
+              type: string
+        timestamp:
+          $ref: '#/components/schemas/Timestamp'
+        parents:
+          type: array
+          items:
+            type: string
+
+    # ========================================================================
+    # Indexing Schemas
+    # ========================================================================
+    IndexedFile:
+      type: object
+      required: [id, repository_id, path, language, size_bytes, lines_count, content_hash, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        repository_id:
+          $ref: '#/components/schemas/UUID'
+        path:
+          type: string
+        language:
+          type: string
+          nullable: true
+        size_bytes:
+          type: integer
+        lines_count:
+          type: integer
+        content_hash:
+          type: string
+        encoding:
+          type: string
+        is_binary:
+          type: boolean
+        is_generated:
+          type: boolean
+        last_indexed_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    CodeSymbol:
+      type: object
+      required: [id, repository_id, file_id, name, qualified_name, kind, start_line, end_line, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        repository_id:
+          $ref: '#/components/schemas/UUID'
+        file_id:
+          $ref: '#/components/schemas/UUID'
+        name:
+          type: string
+        qualified_name:
+          type: string
+        kind:
+          type: string
+          enum: [function, class, interface, method, property, variable, constant, enum, type, module, namespace]
+        signature:
+          type: string
+          nullable: true
+        docstring:
+          type: string
+          nullable: true
+        start_line:
+          type: integer
+        end_line:
+          type: integer
+        start_column:
+          type: integer
+        end_column:
+          type: integer
+        is_exported:
+          type: boolean
+        is_async:
+          type: boolean
+        is_generator:
+          type: boolean
+        decorators:
+          type: array
+          items:
+            type: string
+        type_parameters:
+          type: array
+          items:
+            type: string
+        parameters:
+          type: array
+          items:
+            type: object
+        return_type:
+          type: string
+          nullable: true
+        complexity:
+          type: integer
+          nullable: true
+
+    SearchRequest:
+      type: object
+      required: [query]
+      properties:
+        query:
+          type: string
+        repository_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/UUID'
+        file_paths:
+          type: array
+          items:
+            type: string
+        languages:
+          type: array
+          items:
+            type: string
+        symbol_kinds:
+          type: array
+          items:
+            type: string
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+
+    SearchResult:
+      type: object
+      required: [type, score, file_path, line_start, line_end, content]
+      properties:
+        type:
+          type: string
+          enum: [symbol, file, text]
+        score:
+          type: number
+        file_path:
+          type: string
+        line_start:
+          type: integer
+        line_end:
+          type: integer
+        content:
+          type: string
+        symbol:
+          $ref: '#/components/schemas/CodeSymbol'
+          nullable: true
+
+    # ========================================================================
+    # Assistant Schemas
+    # ========================================================================
+    Conversation:
+      type: object
+      required: [id, user_id, title, model, is_pinned, is_archived, created_at, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        project_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        user_id:
+          $ref: '#/components/schemas/UUID'
+        title:
+          type: string
+        model:
+          type: string
+        system_prompt:
+          type: string
+          nullable: true
+        temperature:
+          type: number
+          default: 0.7
+        max_tokens:
+          type: integer
+          nullable: true
+        is_pinned:
+          type: boolean
+        is_archived:
+          type: boolean
+        metadata:
+          type: object
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    ConversationCreate:
+      type: object
+      required: [title, model]
+      properties:
+        project_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        title:
+          type: string
+          maxLength: 500
+        model:
+          type: string
+        system_prompt:
+          type: string
+          nullable: true
+        temperature:
+          type: number
+          default: 0.7
+          minimum: 0
+          maximum: 2
+        max_tokens:
+          type: integer
+          nullable: true
+          minimum: 1
+
+    ConversationUpdate:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 500
+          nullable: true
+        model:
+          type: string
+          nullable: true
+        system_prompt:
+          type: string
+          nullable: true
+        temperature:
+          type: number
+          minimum: 0
+          maximum: 2
+          nullable: true
+        max_tokens:
+          type: integer
+          minimum: 1
+          nullable: true
+        is_pinned:
+          type: boolean
+          nullable: true
+        is_archived:
+          type: boolean
+          nullable: true
+
+    Message:
+      type: object
+      required: [id, conversation_id, role, content, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        conversation_id:
+          $ref: '#/components/schemas/UUID'
+        role:
+          type: string
+          enum: [system, user, assistant, tool]
+        content:
+          type: string
+        tool_calls:
+          type: array
+          items:
+            type: object
+        tool_call_id:
+          type: string
+          nullable: true
+        model:
+          type: string
+          nullable: true
+        tokens_input:
+          type: integer
+        tokens_output:
+          type: integer
+        cost:
+          type: number
+        metadata:
+          type: object
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    MessageCreate:
+      type: object
+      required: [role, content]
+      properties:
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+        tool_calls:
+          type: array
+          items:
+            type: object
+        tool_call_id:
+          type: string
+          nullable: true
+
+    ChatRequest:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+        conversation_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        model:
+          type: string
+          nullable: true
+        temperature:
+          type: number
+          minimum: 0
+          maximum: 2
+          nullable: true
+        max_tokens:
+          type: integer
+          minimum: 1
+          nullable: true
+        stream:
+          type: boolean
+          default: true
+        context:
+          type: object
+          description: Additional context (files, symbols, errors, etc.)
+
+    ChatResponse:
+      type: object
+      required: [message, conversation_id]
+      properties:
+        message:
+          $ref: '#/components/schemas/Message'
+        conversation_id:
+          $ref: '#/components/schemas/UUID'
+        usage:
+          type: object
+          properties:
+            prompt_tokens:
+              type: integer
+            completion_tokens:
+              type: integer
+            total_tokens:
+              type: integer
+            cost:
+              type: number
+
+    # ========================================================================
+    # Agent Schemas
+    # ========================================================================
+    AgentTask:
+      type: object
+      required: [id, project_id, creator_id, title, description, status, created_at, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        project_id:
+          $ref: '#/components/schemas/UUID'
+        creator_id:
+          $ref: '#/components/schemas/UUID'
+        title:
+          type: string
+        description:
+          type: string
+        task_type:
+          type: string
+        status:
+          type: string
+          enum: [pending, planning, running, waiting_approval, completed, failed, cancelled]
+        priority:
+          type: integer
+        context:
+          type: object
+        result:
+          type: object
+          nullable: true
+        error:
+          type: string
+          nullable: true
+        started_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        completed_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        total_tokens:
+          type: integer
+        total_cost:
+          type: number
+        metadata:
+          type: object
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    AgentTaskCreate:
+      type: object
+      required: [title, description]
+      properties:
+        title:
+          type: string
+          maxLength: 500
+        description:
+          type: string
+        task_type:
+          type: string
+          default: general
+        priority:
+          type: integer
+          default: 0
+        context:
+          type: object
+
+    AgentPlan:
+      type: object
+      required: [id, task_id, version, description, steps, is_active, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        task_id:
+          $ref: '#/components/schemas/UUID'
+        version:
+          type: integer
+        description:
+          type: string
+        steps:
+          type: array
+          items:
+            type: object
+        is_active:
+          type: boolean
+        approved_by_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        approved_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    AgentPlanApprove:
+      type: object
+      required: [approved]
+      properties:
+        approved:
+          type: boolean
+        feedback:
+          type: string
+          nullable: true
+
+    AgentExecution:
+      type: object
+      required: [id, task_id, status, current_step, total_steps, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        task_id:
+          $ref: '#/components/schemas/UUID'
+        plan_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        status:
+          type: string
+          enum: [pending, planning, running, waiting_approval, completed, failed, cancelled]
+        current_step:
+          type: integer
+        total_steps:
+          type: integer
+        logs:
+          type: array
+          items:
+            type: object
+        error:
+          type: string
+          nullable: true
+        started_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        completed_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        tokens_used:
+          type: integer
+        cost:
+          type: number
+
+    AgentStep:
+      type: object
+      required: [id, task_id, step_number, name, description, status, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        task_id:
+          $ref: '#/components/schemas/UUID'
+        execution_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        step_number:
+          type: integer
+        name:
+          type: string
+        description:
+          type: string
+        tool:
+          type: string
+          nullable: true
+        parameters:
+          type: object
+        status:
+          type: string
+          enum: [pending, running, waiting_approval, completed, failed, skipped]
+        result:
+          type: object
+          nullable: true
+        error:
+          type: string
+          nullable: true
+        requires_approval:
+          type: boolean
+        approved_by_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        approved_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        started_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        completed_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        tokens_used:
+          type: integer
+        cost:
+          type: number
+
+    AgentToolCall:
+      type: object
+      required: [id, execution_id, tool_name, status, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        execution_id:
+          $ref: '#/components/schemas/UUID'
+        step_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        tool_name:
+          type: string
+        parameters:
+          type: object
+        status:
+          type: string
+          enum: [pending, executing, completed, failed, rejected]
+        result:
+          type: object
+          nullable: true
+        error:
+          type: string
+          nullable: true
+        requires_approval:
+          type: boolean
+        approved_by_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        approved_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        started_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        completed_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        duration_ms:
+          type: integer
+
+    ToolApprovalRequest:
+      type: object
+      required: [tool_call_id, approved]
+      properties:
+        tool_call_id:
+          $ref: '#/components/schemas/UUID'
+        approved:
+          type: boolean
+        feedback:
+          type: string
+          nullable: true
+
+    # ========================================================================
+    # Editor Schemas
+    # ========================================================================
+    FileContent:
+      type: object
+      required: [path, content, encoding]
+      properties:
+        path:
+          type: string
+        content:
+          type: string
+        encoding:
+          type: string
+          default: utf-8
+
+    FileUpdate:
+      type: object
+      required: [content]
+      properties:
+        content:
+          type: string
+        encoding:
+          type: string
+          default: utf-8
+
+    FileTree:
+      type: object
+      required: [path, children]
+      properties:
+        path:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+          enum: [file, directory]
+        size:
+          type: integer
+          nullable: true
+        children:
+          type: array
+          items:
+            $ref: '#/components/schemas/FileTree'
+          nullable: true
+
+    # ========================================================================
+    # Terminal Schemas
+    # ========================================================================
+    ExecutionEnvironment:
+      type: object
+      required: [id, project_id, name, image, status, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        project_id:
+          $ref: '#/components/schemas/UUID'
+        name:
+          type: string
+        image:
+          type: string
+        dockerfile:
+          type: string
+          nullable: true
+        environment_variables:
+          type: object
+        working_directory:
+          type: string
+        cpu_limit:
+          type: number
+        memory_limit_mb:
+          type: integer
+        disk_limit_mb:
+          type: integer
+        network_enabled:
+          type: boolean
+        gpu_enabled:
+          type: boolean
+        timeout_seconds:
+          type: integer
+        is_default:
+          type: boolean
+        status:
+          type: string
+          enum: [stopped, starting, running, stopping, error]
+        container_id:
+          type: string
+          nullable: true
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    ExecutionEnvironmentCreate:
+      type: object
+      required: [name, image]
+      properties:
+        name:
+          type: string
+        image:
+          type: string
+        dockerfile:
+          type: string
+          nullable: true
+        environment_variables:
+          type: object
+        working_directory:
+          type: string
+          default: /workspace
+        cpu_limit:
+          type: number
+          default: 2.0
+        memory_limit_mb:
+          type: integer
+          default: 4096
+        disk_limit_mb:
+          type: integer
+          default: 10240
+        network_enabled:
+          type: boolean
+          default: false
+        gpu_enabled:
+          type: boolean
+          default: false
+        timeout_seconds:
+          type: integer
+          default: 300
+
+    TerminalSession:
+      type: object
+      required: [id, environment_id, user_id, name, shell, status, started_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        environment_id:
+          $ref: '#/components/schemas/UUID'
+        user_id:
+          $ref: '#/components/schemas/UUID'
+        name:
+          type: string
+        shell:
+          type: string
+        cols:
+          type: integer
+        rows:
+          type: integer
+        status:
+          type: string
+          enum: [active, closed, error]
+        pid:
+          type: integer
+          nullable: true
+        started_at:
+          $ref: '#/components/schemas/Timestamp'
+        ended_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+
+    TerminalSessionCreate:
+      type: object
+      required: [environment_id]
+      properties:
+        environment_id:
+          $ref: '#/components/schemas/UUID'
+        name:
+          type: string
+        shell:
+          type: string
+          default: bash
+        cols:
+          type: integer
+          default: 80
+        rows:
+          type: integer
+          default: 24
+
+    TerminalCommand:
+      type: object
+      required: [id, session_id, command, started_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        session_id:
+          $ref: '#/components/schemas/UUID'
+        command:
+          type: string
+        exit_code:
+          type: integer
+          nullable: true
+        output:
+          type: string
+          nullable: true
+        error_output:
+          type: string
+          nullable: true
+        started_at:
+          $ref: '#/components/schemas/Timestamp'
+        completed_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        duration_ms:
+          type: integer
+
+    CommandExecute:
+      type: object
+      required: [command]
+      properties:
+        command:
+          type: string
+        timeout:
+          type: integer
+          default: 30
+
+    CommandResult:
+      type: object
+      required: [exit_code, output, error_output, duration_ms]
+      properties:
+        exit_code:
+          type: integer
+        output:
+          type: string
+        error_output:
+          type: string
+        duration_ms:
+          type: integer
+
+    # ========================================================================
+    # Git Schemas
+    # ========================================================================
+    GitStatus:
+      type: object
+      required: [branch, ahead, behind, staged, unstaged, untracked]
+      properties:
+        branch:
+          type: string
+        ahead:
+          type: integer
+        behind:
+          type: integer
+        staged:
+          type: array
+          items:
+            type: object
+            required: [path, status]
+            properties:
+              path:
+                type: string
+              status:
+                type: string
+                enum: [added, modified, deleted, renamed, copied]
+        unstaged:
+          type: array
+          items:
+            type: object
+            required: [path, status]
+            properties:
+              path:
+                type: string
+              status:
+                type: string
+                enum: [modified, deleted, untracked]
+        untracked:
+          type: array
+          items:
+            type: string
+
+    GitDiff:
+      type: object
+      required: [files]
+      properties:
+        files:
+          type: array
+          items:
+            type: object
+            required: [path, old_path, status, additions, deletions, hunks]
+            properties:
+              path:
+                type: string
+              old_path:
+                type: string
+              status:
+                type: string
+                enum: [added, modified, deleted, renamed, copied]
+              additions:
+                type: integer
+              deletions:
+                type: integer
+              hunks:
+                type: array
+                items:
+                  type: object
+                  required: [old_start, old_lines, new_start, new_lines, lines]
+                  properties:
+                    old_start:
+                      type: integer
+                    old_lines:
+                      type: integer
+                    new_start:
+                      type: integer
+                    new_lines:
+                      type: integer
+                    lines:
+                      type: array
+                      items:
+                        type: object
+                        required: [type, content]
+                        properties:
+                          type:
+                            type: string
+                            enum: [context, add, delete]
+                          content:
+                            type: string
+                          line_number_old:
+                            type: integer
+                            nullable: true
+                          line_number_new:
+                            type: integer
+                            nullable: true
+
+    GitCommitRequest:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+        files:
+          type: array
+          items:
+            type: string
+        amend:
+          type: boolean
+          default: false
+        signoff:
+          type: boolean
+          default: false
+
+    GitPushRequest:
+      type: object
+      properties:
+        remote:
+          type: string
+          default: origin
+        branch:
+          type: string
+        force:
+          type: boolean
+          default: false
+        tags:
+          type: boolean
+          default: false
+
+    GitPullRequest:
+      type: object
+      properties:
+        remote:
+          type: string
+          default: origin
+        branch:
+          type: string
+        rebase:
+          type: boolean
+          default: false
+
+    # ========================================================================
+    # Review Schemas
+    # ========================================================================
+    ReviewRequest:
+      type: object
+      required: [id, project_id, author_id, title, source_branch, target_branch, status, created_at, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        project_id:
+          $ref: '#/components/schemas/UUID'
+        author_id:
+          $ref: '#/components/schemas/UUID'
+        title:
+          type: string
+        description:
+          type: string
+          nullable: true
+        source_branch:
+          type: string
+        target_branch:
+          type: string
+        status:
+          type: string
+          enum: [open, merged, closed, draft]
+        is_draft:
+          type: boolean
+        reviewers:
+          type: array
+          items:
+            $ref: '#/components/schemas/UUID'
+        approved_by:
+          type: array
+          items:
+            $ref: '#/components/schemas/UUID'
+        changes_requested_by:
+          type: array
+          items:
+            $ref: '#/components/schemas/UUID'
+        merged_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        merged_by_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        closed_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        base_commit:
+          type: string
+          nullable: true
+        head_commit:
+          type: string
+          nullable: true
+        metadata:
+          type: object
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    ReviewRequestCreate:
+      type: object
+      required: [title, source_branch, target_branch]
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+          nullable: true
+        source_branch:
+          type: string
+        target_branch:
+          type: string
+        reviewers:
+          type: array
+          items:
+            $ref: '#/components/schemas/UUID'
+        is_draft:
+          type: boolean
+          default: false
+
+    ReviewComment:
+      type: object
+      required: [id, review_request_id, author_id, content, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        review_request_id:
+          $ref: '#/components/schemas/UUID'
+        author_id:
+          $ref: '#/components/schemas/UUID'
+        file_path:
+          type: string
+          nullable: true
+        line_number:
+          type: integer
+          nullable: true
+        side:
+          type: string
+          enum: [LEFT, RIGHT]
+          nullable: true
+        content:
+          type: string
+        is_resolved:
+          type: boolean
+        resolved_by_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        resolved_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        parent_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        suggestion:
+          type: string
+          nullable: true
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    ReviewCommentCreate:
+      type: object
+      required: [content]
+      properties:
+        file_path:
+          type: string
+          nullable: true
+        line_number:
+          type: integer
+          nullable: true
+        side:
+          type: string
+          enum: [LEFT, RIGHT]
+          nullable: true
+        content:
+          type: string
+        parent_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        suggestion:
+          type: string
+          nullable: true
+
+    # ========================================================================
+    # Memory Schemas
+    # ========================================================================
+    MemoryEntry:
+      type: object
+      required: [id, project_id, author_id, title, content, entry_type, created_at, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        project_id:
+          $ref: '#/components/schemas/UUID'
+        author_id:
+          $ref: '#/components/schemas/UUID'
+        title:
+          type: string
+        content:
+          type: string
+        content_format:
+          type: string
+          default: markdown
+        tags:
+          type: array
+          items:
+            type: string
+        entry_type:
+          type: string
+          enum: [note, adr, doc, decision]
+        is_published:
+          type: boolean
+        version:
+          type: integer
+        parent_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    MemoryEntryCreate:
+      type: object
+      required: [title, content]
+      properties:
+        title:
+          type: string
+        content:
+          type: string
+        content_format:
+          type: string
+          default: markdown
+        tags:
+          type: array
+          items:
+            type: string
+        entry_type:
+          type: string
+          enum: [note, adr, doc, decision]
+          default: note
+        is_published:
+          type: boolean
+          default: false
+        parent_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+
+    # ========================================================================
+    # Provider Schemas
+    # ========================================================================
+    ModelProvider:
+      type: object
+      required: [id, organization_id, name, provider_type, is_enabled, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        organization_id:
+          $ref: '#/components/schemas/UUID'
+        name:
+          type: string
+        provider_type:
+          type: string
+          enum: [openai, anthropic, google, cohere, mistral, local, custom]
+        api_base_url:
+          type: string
+          format: uri
+          nullable: true
+        models:
+          type: array
+          items:
+            type: object
+        default_model:
+          type: string
+          nullable: true
+        is_enabled:
+          type: boolean
+        priority:
+          type: integer
+        rate_limit_rpm:
+          type: integer
+          nullable: true
+        rate_limit_tpm:
+          type: integer
+          nullable: true
+        monthly_budget:
+          type: number
+          nullable: true
+        current_month_spend:
+          type: number
+        last_used_at:
+          $ref: '#/components/schemas/Timestamp'
+          nullable: true
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    ModelProviderCreate:
+      type: object
+      required: [name, provider_type, api_key]
+      properties:
+        name:
+          type: string
+        provider_type:
+          type: string
+          enum: [openai, anthropic, google, cohere, mistral, local, custom]
+        api_base_url:
+          type: string
+          format: uri
+          nullable: true
+        api_key:
+          type: string
+        models:
+          type: array
+          items:
+            type: object
+        default_model:
+          type: string
+          nullable: true
+        is_enabled:
+          type: boolean
+          default: true
+        priority:
+          type: integer
+          default: 0
+        rate_limit_rpm:
+          type: integer
+          nullable: true
+        rate_limit_tpm:
+          type: integer
+          nullable: true
+        monthly_budget:
+          type: number
+          nullable: true
+
+    ModelProviderUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          nullable: true
+        api_base_url:
+          type: string
+          format: uri
+          nullable: true
+        api_key:
+          type: string
+          nullable: true
+        models:
+          type: array
+          items:
+            type: object
+          nullable: true
+        default_model:
+          type: string
+          nullable: true
+        is_enabled:
+          type: boolean
+          nullable: true
+        priority:
+          type: integer
+          nullable: true
+        rate_limit_rpm:
+          type: integer
+          nullable: true
+        rate_limit_tpm:
+          type: integer
+          nullable: true
+        monthly_budget:
+          type: number
+          nullable: true
+
+    # ========================================================================
+    # Monitoring Schemas
+    # ========================================================================
+    AuditLog:
+      type: object
+      required: [id, action, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        user_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        organization_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        action:
+          type: string
+        resource_type:
+          type: string
+          nullable: true
+        resource_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        details:
+          type: object
+        ip_address:
+          type: string
+          nullable: true
+        user_agent:
+          type: string
+          nullable: true
+        success:
+          type: boolean
+        error_message:
+          type: string
+          nullable: true
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    UsageMetric:
+      type: object
+      required: [id, organization_id, metric_type, metric_name, value, recorded_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UUID'
+        organization_id:
+          $ref: '#/components/schemas/UUID'
+        project_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        user_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        provider_id:
+          $ref: '#/components/schemas/UUID'
+          nullable: true
+        metric_type:
+          type: string
+        metric_name:
+          type: string
+        value:
+          type: number
+        unit:
+          type: string
+        metadata:
+          type: object
+        recorded_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    HealthCheck:
+      type: object
+      required: [status, timestamp]
+      properties:
+        status:
+          type: string
+          enum: [healthy, degraded, unhealthy]
+        timestamp:
+          $ref: '#/components/schemas/Timestamp'
+        checks:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              status:
+                type: string
+                enum: [healthy, degraded, unhealthy]
+              message:
+                type: string
+              latency_ms:
+                type: integer
+
+paths:
+  /health:
+    get:
+      tags: [Monitoring]
+      summary: Health check
+      description: Check API health and dependencies
+      responses:
+        '200':
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthCheck'
+        '503':
+          description: Unhealthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthCheck'
+
+  /auth/register:
+    post:
+      tags: [Authentication]
+      summary: Register new user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: User created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Email or username already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /auth/login:
+    post:
+      tags: [Authentication]
+      summary: Login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+          headers:
+            Set-Cookie:
+              description: Refresh token cookie
+              schema:
+                type: string
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /auth/logout:
+    post:
+      tags: [Authentication]
+      summary: Logout (revoke refresh token)
+      security:
+        - CookieAuth: []
+      responses:
+        '204':
+          description: Logged out
+        '401':
+          description: Not authenticated
+
+  /auth/refresh:
+    post:
+      tags: [Authentication]
+      summary: Refresh access token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: New access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401':
+          description: Invalid or expired refresh token
+
+  /auth/password/reset:
+    post:
+      tags: [Authentication]
+      summary: Request password reset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+      responses:
+        '202':
+          description: Reset email sent (if account exists)
+        '400':
+          description: Validation error
+
+  /auth/password/reset/confirm:
+    post:
+      tags: [Authentication]
+      summary: Confirm password reset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetConfirm'
+      responses:
+        '200':
+          description: Password reset successful
+        '400':
+          description: Invalid or expired token
+
+  /auth/email/verify:
+    post:
+      tags: [Authentication]
+      summary: Verify email address
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailVerificationRequest'
+      responses:
+        '200':
+          description: Email verified
+        '400':
+          description: Invalid or expired token
+
+  /auth/mfa/setup:
+    post:
+      tags: [Authentication]
+      summary: Setup MFA
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: MFA setup initiated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MFASetupResponse'
+        '400':
+          description: MFA already enabled
+
+  /auth/mfa/verify:
+    post:
+      tags: [Authentication]
+      summary: Verify MFA code
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MFAVerifyRequest'
+      responses:
+        '200':
+          description: MFA enabled
+        '400':
+          description: Invalid code
+
+  /auth/mfa/disable:
+    post:
+      tags: [Authentication]
+      summary: Disable MFA
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MFAVerifyRequest'
+      responses:
+        '200':
+          description: MFA disabled
+        '400':
+          description: Invalid code
+
+  /auth/oauth/{provider}/authorize:
+    get:
+      tags: [Authentication]
+      summary: Get OAuth2 authorization URL
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [github, gitlab, google]
+      responses:
+        '200':
+          description: Authorization URL
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuth2AuthorizeResponse'
+
+  /auth/oauth/{provider}/callback:
+    get:
+      tags: [Authentication]
+      summary: OAuth2 callback
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [github, gitlab, google]
+        - name: code
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          description: OAuth error
+
+  /users/me:
+    get:
+      tags: [Users]
+      summary: Get current user profile
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: User profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          description: Not authenticated
+
+    patch:
+      tags: [Users]
+      summary: Update current user profile
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserUpdate'
+      responses:
+        '200':
+          description: Updated profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          description: Validation error
+
+  /users/me/sessions:
+    get:
+      tags: [Users]
+      summary: List active sessions
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of sessions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UserSession'
+
+  /users/me/sessions/{session_id}:
+    delete:
+      tags: [Users]
+      summary: Revoke session
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/TaskIdParam'
+          name: session_id
+      responses:
+        '204':
+          description: Session revoked
+        '404':
+          description: Session not found
+
+  /users/me/api-keys:
+    get:
+      tags: [Users]
+      summary: List API keys
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of API keys
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/APIKey'
+
+    post:
+      tags: [Users]
+      summary: Create API key
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/APIKeyCreate'
+      responses:
+        '201':
+          description: API key created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIKeyResponse'
+        '400':
+          description: Validation error
+
+  /users/me/api-keys/{key_id}:
+    delete:
+      tags: [Users]
+      summary: Revoke API key
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/TaskIdParam'
+          name: key_id
+      responses:
+        '204':
+          description: API key revoked
+        '404':
+          description: API key not found
+
+  /organizations:
+    get:
+      tags: [Organizations]
+      summary: List organizations
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/CursorParam'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: List of organizations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse'
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Organization'
+
+    post:
+      tags: [Organizations]
+      summary: Create organization
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrganizationCreate'
+      responses:
+        '201':
+          description: Organization created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        '400':
+          description: Validation error
+        '409':
+          description: Slug already taken
+
+  /organizations/{organization_id}:
+    get:
+      tags: [Organizations]
+      summary: Get organization
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/OrganizationIdParam'
+      responses:
+        '200':
+          description: Organization details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        '404':
+          description: Not found
+
+    patch:
+      tags: [Organizations]
+      summary: Update organization
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/OrganizationIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrganizationUpdate'
+      responses:
+        '200':
+          description: Updated organization
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        '400':
+          description: Validation error
+        '404':
+          description: Not found
+
+    delete:
+      tags: [Organizations]
+      summary: Delete organization
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/OrganizationIdParam'
+      responses:
+        '204':
+          description: Deleted
+        '404':
+          description: Not found
+
+  /organizations/{organization_id}/members:
+    get:
+      tags: [Organizations]
+      summary: List organization members
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/OrganizationIdParam'
+        - $ref: '#/components/schemas/CursorParam'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: List of members
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse'
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OrganizationMember'
+
+    post:
+      tags: [Organizations]
+      summary: Invite member
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/OrganizationIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrganizationMemberInvite'
+      responses:
+        '201':
+          description: Invitation sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationMember'
+        '400':
+          description: Validation error
+        '409':
+          description: Already a member
+
+  /organizations/{organization_id}/members/{user_id}:
+    patch:
+      tags: [Organizations]
+      summary: Update member role
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/OrganizationIdParam'
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrganizationMemberUpdate'
+      responses:
+        '200':
+          description: Role updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationMember'
+        '400':
+          description: Validation error
+        '404':
+          description: Not found
+
+    delete:
+      tags: [Organizations]
+      summary: Remove member
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/OrganizationIdParam'
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '204':
+          description: Member removed
+        '404':
+          description: Not found
+
+  /organizations/{organization_id}/workspaces:
+    get:
+      tags: [Workspaces]
+      summary: List workspaces
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/OrganizationIdParam'
+        - $ref: '#/components/schemas/CursorParam'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: List of workspaces
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse'
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Workspace'
+
+    post:
+      tags: [Workspaces]
+      summary: Create workspace
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/OrganizationIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceCreate'
+      responses:
+        '201':
+          description: Workspace created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workspace'
+        '400':
+          description: Validation error
+        '409':
+          description: Slug already taken
+
+  /workspaces/{workspace_id}:
+    get:
+      tags: [Workspaces]
+      summary: Get workspace
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/WorkspaceIdParam'
+      responses:
+        '200':
+          description: Workspace details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workspace'
+        '404':
+          description: Not found
+
+    patch:
+      tags: [Workspaces]
+      summary: Update workspace
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/WorkspaceIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceUpdate'
+      responses:
+        '200':
+          description: Updated workspace
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workspace'
+        '404':
+          description: Not found
+
+    delete:
+      tags: [Workspaces]
+      summary: Delete workspace
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/WorkspaceIdParam'
+      responses:
+        '204':
+          description: Deleted
+        '404':
+          description: Not found
+
+  /workspaces/{workspace_id}/members:
+    get:
+      tags: [Workspaces]
+      summary: List workspace members
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/WorkspaceIdParam'
+      responses:
+        '200':
+          description: List of members
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WorkspaceMember'
+
+    post:
+      tags: [Workspaces]
+      summary: Add workspace member
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/WorkspaceIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, role]
+              properties:
+                user_id:
+                  $ref: '#/components/schemas/UUID'
+                role:
+                  type: string
+                  enum: [admin, member, viewer]
+      responses:
+        '201':
+          description: Member added
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceMember'
+
+  /workspaces/{workspace_id}/members/{user_id}:
+    patch:
+      tags: [Workspaces]
+      summary: Update workspace member role
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/WorkspaceIdParam'
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkspaceMemberUpdate'
+      responses:
+        '200':
+          description: Role updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceMember'
+
+    delete:
+      tags: [Workspaces]
+      summary: Remove workspace member
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/WorkspaceIdParam'
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '204':
+          description: Member removed
+
+  /workspaces/{workspace_id}/projects:
+    get:
+      tags: [Projects]
+      summary: List projects
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/WorkspaceIdParam'
+        - $ref: '#/components/schemas/CursorParam'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: List of projects
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse'
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Project'
+
+    post:
+      tags: [Projects]
+      summary: Create project
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/WorkspaceIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectCreate'
+      responses:
+        '201':
+          description: Project created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        '400':
+          description: Validation error
+        '409':
+          description: Slug already taken
+
+  /projects/{project_id}:
+    get:
+      tags: [Projects]
+      summary: Get project
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      responses:
+        '200':
+          description: Project details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        '404':
+          description: Not found
+
+    patch:
+      tags: [Projects]
+      summary: Update project
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectUpdate'
+      responses:
+        '200':
+          description: Updated project
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        '404':
+          description: Not found
+
+    delete:
+      tags: [Projects]
+      summary: Delete project
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      responses:
+        '204':
+          description: Deleted
+        '404':
+          description: Not found
+
+  /projects/{project_id}/members:
+    get:
+      tags: [Projects]
+      summary: List project members
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      responses:
+        '200':
+          description: List of members
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProjectMember'
+
+    post:
+      tags: [Projects]
+      summary: Add project member
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectMemberAdd'
+      responses:
+        '201':
+          description: Member added
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectMember'
+
+  /projects/{project_id}/members/{user_id}:
+    patch:
+      tags: [Projects]
+      summary: Update project member role
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectMemberUpdate'
+      responses:
+        '200':
+          description: Role updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectMember'
+
+    delete:
+      tags: [Projects]
+      summary: Remove project member
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '204':
+          description: Member removed
+
+  /projects/{project_id}/repositories:
+    get:
+      tags: [Repositories]
+      summary: List repositories
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      responses:
+        '200':
+          description: List of repositories
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Repository'
+
+    post:
+      tags: [Repositories]
+      summary: Connect repository
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepositoryConnect'
+      responses:
+        '201':
+          description: Repository connected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Repository'
+        '400':
+          description: Validation error
+        '409':
+          description: Repository already connected
+
+  /repositories/{repository_id}:
+    get:
+      tags: [Repositories]
+      summary: Get repository
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/RepositoryIdParam'
+      responses:
+        '200':
+          description: Repository details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Repository'
+        '404':
+          description: Not found
+
+    delete:
+      tags: [Repositories]
+      summary: Disconnect repository
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/RepositoryIdParam'
+      responses:
+        '204':
+          description: Disconnected
+        '404':
+          description: Not found
+
+  /repositories/{repository_id}/sync:
+    post:
+      tags: [Repositories]
+      summary: Sync repository
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/RepositoryIdParam'
+      responses:
+        '202':
+          description: Sync initiated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepositorySyncResponse'
+
+  /repositories/{repository_id}/branches:
+    get:
+      tags: [Repositories]
+      summary: List branches
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/RepositoryIdParam'
+      responses:
+        '200':
+          description: List of branches
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Branch'
+
+  /repositories/{repository_id}/commits:
+    get:
+      tags: [Repositories]
+      summary: List commits
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/RepositoryIdParam'
+        - name: branch
+          in: query
+          schema:
+            type: string
+        - name: path
+          in: query
+          schema:
+            type: string
+        - $ref: '#/components/schemas/CursorParam'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: List of commits
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse'
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Commit'
+
+  /projects/{project_id}/indexing/files:
+    get:
+      tags: [Indexing]
+      summary: List indexed files
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+        - name: repository_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/UUID'
+        - name: path
+          in: query
+          schema:
+            type: string
+        - $ref: '#/components/schemas/CursorParam'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: List of indexed files
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse'
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/IndexedFile'
+
+  /projects/{project_id}/indexing/symbols:
+    get:
+      tags: [Indexing]
+      summary: Search code symbols
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+        - name: query
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: kind
+          in: query
+          schema:
+            type: string
+        - name: repository_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/UUID'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CodeSymbol'
+
+  /projects/{project_id}/search:
+    post:
+      tags: [Indexing]
+      summary: Semantic code search
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchRequest'
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SearchResult'
+
+  /projects/{project_id}/conversations:
+    get:
+      tags: [Assistant]
+      summary: List conversations
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+        - $ref: '#/components/schemas/CursorParam'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: List of conversations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse'
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Conversation'
+
+    post:
+      tags: [Assistant]
+      summary: Create conversation
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConversationCreate'
+      responses:
+        '201':
+          description: Conversation created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+
+  /conversations/{conversation_id}:
+    get:
+      tags: [Assistant]
+      summary: Get conversation
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '200':
+          description: Conversation details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '404':
+          description: Not found
+
+    patch:
+      tags: [Assistant]
+      summary: Update conversation
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConversationUpdate'
+      responses:
+        '200':
+          description: Updated conversation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+
+    delete:
+      tags: [Assistant]
+      summary: Delete conversation
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '204':
+          description: Deleted
+        '404':
+          description: Not found
+
+  /conversations/{conversation_id}/messages:
+    get:
+      tags: [Assistant]
+      summary: List messages
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+        - $ref: '#/components/schemas/CursorParam'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: List of messages
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse'
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Message'
+
+    post:
+      tags: [Assistant]
+      summary: Send message
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatRequest'
+      responses:
+        '200':
+          description: Assistant response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatResponse'
+        '400':
+          description: Validation error
+
+  /projects/{project_id}/chat:
+    post:
+      tags: [Assistant]
+      summary: Chat with AI assistant
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatRequest'
+      responses:
+        '200':
+          description: Assistant response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatResponse'
+
+  /projects/{project_id}/agents/tasks:
+    get:
+      tags: [Agents]
+      summary: List agent tasks
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, planning, running, waiting_approval, completed, failed, cancelled]
+        - $ref: '#/components/schemas/CursorParam'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: List of agent tasks
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse'
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AgentTask'
+
+    post:
+      tags: [Agents]
+      summary: Create agent task
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentTaskCreate'
+      responses:
+        '201':
+          description: Task created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentTask'
+
+  /agents/tasks/{task_id}:
+    get:
+      tags: [Agents]
+      summary: Get agent task
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/TaskIdParam'
+      responses:
+        '200':
+          description: Task details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentTask'
+        '404':
+          description: Not found
+
+    delete:
+      tags: [Agents]
+      summary: Cancel agent task
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/TaskIdParam'
+      responses:
+        '204':
+          description: Task cancelled
+        '404':
+          description: Not found
+
+  /agents/tasks/{task_id}/plan:
+    get:
+      tags: [Agents]
+      summary: Get active plan
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/TaskIdParam'
+      responses:
+        '200':
+          description: Active plan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentPlan'
+        '404':
+          description: No active plan
+
+    post:
+      tags: [Agents]
+      summary: Approve or reject plan
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/TaskIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentPlanApprove'
+      responses:
+        '200':
+          description: Plan approved/rejected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentPlan'
+
+  /agents/tasks/{task_id}/execute:
+    post:
+      tags: [Agents]
+      summary: Start task execution
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/TaskIdParam'
+      responses:
+        '202':
+          description: Execution started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentExecution'
+
+  /agents/executions/{execution_id}:
+    get:
+      tags: [Agents]
+      summary: Get execution details
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: execution_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '200':
+          description: Execution details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentExecution'
+
+  /agents/steps/{step_id}/approve:
+    post:
+      tags: [Agents]
+      summary: Approve or reject tool call
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: step_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ToolApprovalRequest'
+      responses:
+        '200':
+          description: Tool call approved/rejected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentStep'
+
+  /projects/{project_id}/files:
+    get:
+      tags: [Editor]
+      summary: Get file tree
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+        - name: path
+          in: query
+          schema:
+            type: string
+            default: /
+      responses:
+        '200':
+          description: File tree
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileTree'
+
+  /projects/{project_id}/files/{path}:
+    get:
+      tags: [Editor]
+      summary: Get file content
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+        - name: path
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: File content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileContent'
+        '404':
+          description: File not found
+
+    put:
+      tags: [Editor]
+      summary: Update file content
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+        - name: path
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FileUpdate'
+      responses:
+        '200':
+          description: File updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileContent'
+        '404':
+          description: File not found
+
+    delete:
+      tags: [Editor]
+      summary: Delete file
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+        - name: path
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: File deleted
+        '404':
+          description: File not found
+
+  /projects/{project_id}/environments:
+    get:
+      tags: [Terminal]
+      summary: List execution environments
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      responses:
+        '200':
+          description: List of environments
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ExecutionEnvironment'
+
+    post:
+      tags: [Terminal]
+      summary: Create execution environment
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutionEnvironmentCreate'
+      responses:
+        '201':
+          description: Environment created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionEnvironment'
+
+  /environments/{environment_id}:
+    get:
+      tags: [Terminal]
+      summary: Get execution environment
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: environment_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '200':
+          description: Environment details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionEnvironment'
+        '404':
+          description: Not found
+
+    patch:
+      tags: [Terminal]
+      summary: Update execution environment
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: environment_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  nullable: true
+                image:
+                  type: string
+                  nullable: true
+                environment_variables:
+                  type: object
+                  nullable: true
+                cpu_limit:
+                  type: number
+                  nullable: true
+                memory_limit_mb:
+                  type: integer
+                  nullable: true
+                disk_limit_mb:
+                  type: integer
+                  nullable: true
+                network_enabled:
+                  type: boolean
+                  nullable: true
+                gpu_enabled:
+                  type: boolean
+                  nullable: true
+                timeout_seconds:
+                  type: integer
+                  nullable: true
+      responses:
+        '200':
+          description: Updated environment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionEnvironment'
+
+    delete:
+      tags: [Terminal]
+      summary: Delete execution environment
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: environment_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '204':
+          description: Deleted
+
+  /environments/{environment_id}/start:
+    post:
+      tags: [Terminal]
+      summary: Start environment
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: environment_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '202':
+          description: Environment starting
+
+  /environments/{environment_id}/stop:
+    post:
+      tags: [Terminal]
+      summary: Stop environment
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: environment_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '202':
+          description: Environment stopping
+
+  /environments/{environment_id}/sessions:
+    get:
+      tags: [Terminal]
+      summary: List terminal sessions
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: environment_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '200':
+          description: List of sessions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TerminalSession'
+
+    post:
+      tags: [Terminal]
+      summary: Create terminal session
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: environment_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TerminalSessionCreate'
+      responses:
+        '201':
+          description: Session created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminalSession'
+
+  /terminal/sessions/{session_id}:
+    get:
+      tags: [Terminal]
+      summary: Get terminal session
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '200':
+          description: Session details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminalSession'
+        '404':
+          description: Not found
+
+    delete:
+      tags: [Terminal]
+      summary: Close terminal session
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '204':
+          description: Session closed
+
+  /terminal/sessions/{session_id}/commands:
+    get:
+      tags: [Terminal]
+      summary: List commands
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '200':
+          description: List of commands
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TerminalCommand'
+
+    post:
+      tags: [Terminal]
+      summary: Execute command
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommandExecute'
+      responses:
+        '200':
+          description: Command result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandResult'
+
+  /projects/{project_id}/git/status:
+    get:
+      tags: [Git]
+      summary: Get git status
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      responses:
+        '200':
+          description: Git status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GitStatus'
+
+  /projects/{project_id}/git/diff:
+    get:
+      tags: [Git]
+      summary: Get git diff
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+        - name: staged
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: file
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Git diff
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GitDiff'
+
+  /projects/{project_id}/git/commit:
+    post:
+      tags: [Git]
+      summary: Create commit
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GitCommitRequest'
+      responses:
+        '200':
+          description: Commit created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Commit'
+
+  /projects/{project_id}/git/push:
+    post:
+      tags: [Git]
+      summary: Push commits
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GitPushRequest'
+      responses:
+        '200':
+          description: Push successful
+
+  /projects/{project_id}/git/pull:
+    post:
+      tags: [Git]
+      summary: Pull changes
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GitPullRequest'
+      responses:
+        '200':
+          description: Pull successful
+
+  /projects/{project_id}/reviews:
+    get:
+      tags: [Reviews]
+      summary: List review requests
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [open, merged, closed, draft]
+      responses:
+        '200':
+          description: List of reviews
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReviewRequest'
+
+    post:
+      tags: [Reviews]
+      summary: Create review request
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewRequestCreate'
+      responses:
+        '201':
+          description: Review created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewRequest'
+
+  /reviews/{review_id}:
+    get:
+      tags: [Reviews]
+      summary: Get review request
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: review_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '200':
+          description: Review details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewRequest'
+        '404':
+          description: Not found
+
+    patch:
+      tags: [Reviews]
+      summary: Update review request
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: review_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                  nullable: true
+                description:
+                  type: string
+                  nullable: true
+                reviewers:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/UUID'
+                  nullable: true
+                is_draft:
+                  type: boolean
+                  nullable: true
+      responses:
+        '200':
+          description: Updated review
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewRequest'
+
+  /reviews/{review_id}/comments:
+    get:
+      tags: [Reviews]
+      summary: List review comments
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: review_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '200':
+          description: List of comments
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReviewComment'
+
+    post:
+      tags: [Reviews]
+      summary: Add review comment
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: review_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewCommentCreate'
+      responses:
+        '201':
+          description: Comment added
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewComment'
+
+  /reviews/{review_id}/approve:
+    post:
+      tags: [Reviews]
+      summary: Approve review
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: review_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '200':
+          description: Review approved
+
+  /reviews/{review_id}/request-changes:
+    post:
+      tags: [Reviews]
+      summary: Request changes
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: review_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [comment]
+              properties:
+                comment:
+                  type: string
+      responses:
+        '200':
+          description: Changes requested
+
+  /reviews/{review_id}/merge:
+    post:
+      tags: [Reviews]
+      summary: Merge review
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: review_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                method:
+                  type: string
+                  enum: [merge, squash, rebase]
+                  default: merge
+                delete_branch:
+                  type: boolean
+                  default: true
+      responses:
+        '200':
+          description: Review merged
+
+  /projects/{project_id}/memory:
+    get:
+      tags: [Memory]
+      summary: List memory entries
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [note, adr, doc, decision]
+        - name: tag
+          in: query
+          schema:
+            type: string
+        - $ref: '#/components/schemas/CursorParam'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: List of memory entries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse'
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MemoryEntry'
+
+    post:
+      tags: [Memory]
+      summary: Create memory entry
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/ProjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemoryEntryCreate'
+      responses:
+        '201':
+          description: Entry created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryEntry'
+
+  /memory/{entry_id}:
+    get:
+      tags: [Memory]
+      summary: Get memory entry
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: entry_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '200':
+          description: Memory entry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryEntry'
+        '404':
+          description: Not found
+
+    patch:
+      tags: [Memory]
+      summary: Update memory entry
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: entry_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                  nullable: true
+                content:
+                  type: string
+                  nullable: true
+                tags:
+                  type: array
+                  items:
+                    type: string
+                  nullable: true
+                is_published:
+                  type: boolean
+                  nullable: true
+      responses:
+        '200':
+          description: Updated entry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryEntry'
+
+    delete:
+      tags: [Memory]
+      summary: Delete memory entry
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: entry_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '204':
+          description: Deleted
+
+  /organizations/{organization_id}/providers:
+    get:
+      tags: [Providers]
+      summary: List model providers
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/OrganizationIdParam'
+      responses:
+        '200':
+          description: List of providers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ModelProvider'
+
+    post:
+      tags: [Providers]
+      summary: Create model provider
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/OrganizationIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelProviderCreate'
+      responses:
+        '201':
+          description: Provider created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelProvider'
+
+  /providers/{provider_id}:
+    get:
+      tags: [Providers]
+      summary: Get model provider
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: provider_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '200':
+          description: Provider details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelProvider'
+        '404':
+          description: Not found
+
+    patch:
+      tags: [Providers]
+      summary: Update model provider
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: provider_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelProviderUpdate'
+      responses:
+        '200':
+          description: Updated provider
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelProvider'
+
+    delete:
+      tags: [Providers]
+      summary: Delete model provider
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: provider_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '204':
+          description: Deleted
+
+  /organizations/{organization_id}/audit-logs:
+    get:
+      tags: [Monitoring]
+      summary: List audit logs
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/OrganizationIdParam'
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: user_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/UUID'
+        - name: start_date
+          in: query
+          schema:
+            $ref: '#/components/schemas/Timestamp'
+        - name: end_date
+          in: query
+          schema:
+            $ref: '#/components/schemas/Timestamp'
+        - $ref: '#/components/schemas/CursorParam'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: List of audit logs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse'
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditLog'
+
+  /organizations/{organization_id}/usage:
+    get:
+      tags: [Monitoring]
+      summary: Get usage metrics
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/OrganizationIdParam'
+        - name: metric_type
+          in: query
+          schema:
+            type: string
+        - name: project_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/UUID'
+        - name: start_date
+          in: query
+          schema:
+            $ref: '#/components/schemas/Timestamp'
+        - name: end_date
+          in: query
+          schema:
+            $ref: '#/components/schemas/Timestamp'
+        - $ref: '#/components/schemas/CursorParam'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: Usage metrics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse'
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/UsageMetric'
+
+  /admin/users:
+    get:
+      tags: [Admin]
+      summary: List all users (admin only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/CursorParam'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: List of users
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse'
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/User'
+        '403':
+          description: Forbidden
+
+  /admin/organizations:
+    get:
+      tags: [Admin]
+      summary: List all organizations (admin only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/schemas/CursorParam'
+        - $ref: '#/components/schemas/LimitParam'
+      responses:
+        '200':
+          description: List of organizations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse'
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Organization'
+        '403':
+          description: Forbidden
+
+  /admin/system/health:
+    get:
+      tags: [Admin]
+      summary: System health check (admin only)
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: System health
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthCheck'
+        '403':
+          description: Forbidden
+
+  /admin/system/stats:
+    get:
+      tags: [Admin]
+      summary: System statistics (admin only)
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: System stats
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  users_total:
+                    type: integer
+                  organizations_total:
+                    type: integer
+                  projects_total:
+                    type: integer
+                  active_agents:
+                    type: integer
+                  tokens_used_today:
+                    type: integer
+                  cost_today:
+                    type: number
+        '403':
+          description: Forbidden
