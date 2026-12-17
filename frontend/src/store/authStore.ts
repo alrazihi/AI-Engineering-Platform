@@ -68,7 +68,7 @@ export const useAuthStore = create<AuthState>()(
       register: async (data) => {
         set({ isLoading: true, error: null })
         try {
-          const userData = await api.register(data)
+          await api.register(data)
           // After registration, log in automatically
           await get().login(data.email, data.password)
         } catch (error: unknown) {

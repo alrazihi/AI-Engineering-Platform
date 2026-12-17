@@ -8,6 +8,16 @@ export interface FileTreeItem {
   children?: FileTreeItem[]
 }
 
+export interface SearchResult {
+  path: string
+  name: string
+  type: 'file'
+  size: number
+  filename_match: boolean
+  content_match: boolean
+  matches: Array<{ line_number: number; content: string }>
+}
+
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
 
 class ApiService {
@@ -159,6 +169,13 @@ class ApiService {
 
   async deleteFile(projectId: string, path: string): Promise<{ message: string }> {
     return this.request('DELETE', `/projects/${projectId}/files/delete`, undefined, { path })
+  }
+
+  async searchFiles(projectId: string, query: string, options?: { fileType?: string; limit?: number }): Promise<{ results: SearchResult[]; total: number }> {
+    const params: Record<string, any> = { q: query }
+    if (options?.fileType) params.file_type = options.fileType
+    if (options?.limit) params.limit = options.limit
+    return this.request('GET', `/projects/${projectId}/files/search`, undefined, params)
   }
 
   getClient() {

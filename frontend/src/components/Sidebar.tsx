@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
-import { LayoutDashboard, FolderGit2, Terminal, Bot, GitBranch, BookOpen, Settings, ChevronLeft, ChevronRight, Menu } from 'lucide-react'
+import { LayoutDashboard, FolderGit2, Terminal, Bot, GitBranch, BookOpen, Settings, ChevronLeft, ChevronRight } from 'lucide-react'
 import { cn } from '../utils/cn'
 
 const navigation = [

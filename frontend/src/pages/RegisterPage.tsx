@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '../store/authStore'
 import { cn } from '../utils/cn'
-import { Mail, Lock, User, Eye, EyeOff, Github, Gitlab, Chrome, AlertCircle, CheckCircle } from 'lucide-react'
+import { Mail, Lock, User, Eye, EyeOff, AlertCircle } from 'lucide-react'
 
 export function RegisterPage() {
   const navigate = useNavigate()

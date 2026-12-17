@@ -1,14 +1,12 @@
 import { useState } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuthStore } from '../store/authStore'
-import { cn } from '../utils/cn'
 import { Mail, Lock, Eye, EyeOff, Github, Gitlab, Chrome } from 'lucide-react'
 
 export function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const login = useAuthStore((state) => state.login)
-  const error = useAuthStore((state) => state.error)
   const isLoading = useAuthStore((state) => state.isLoading)
 
   const from = (location.state as { from?: Location })?.from?.pathname || '/dashboard'

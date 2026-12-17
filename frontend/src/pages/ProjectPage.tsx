@@ -1,9 +1,18 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { useParams, NavLink } from 'react-router-dom'
-import { ChevronRight, FileCode, Terminal, Bot, GitBranch, Search, MoreVertical } from 'lucide-react'
+import { 
+  ChevronRight, FileCode, Terminal, Bot, GitBranch, Search, MoreVertical,
+  ChevronLeft, ChevronRight as ChevronRightIcon
+} from 'lucide-react'
 import { cn } from '../utils/cn'
 import { api } from '../services/api'
 import { MonacoEditor, EditorTabs, FileTree, FileTab, detectLanguage } from '../components/MonacoEditor'
+import { SearchPanel } from '../components/SearchPanel'
+import { CommandPalette } from '../components/CommandPalette'
+import { TerminalPanel } from '../components/TerminalPanel'
+import { GitPanel } from '../components/GitPanel'
+import { AIAssistant } from '../components/AIAssistant'
+import { PanelGroup } from '../components/ResizablePanels'
 
 const sidebarTabs = [
   { id: 'explorer', name: 'Explorer', icon: FileCode },
@@ -16,21 +25,33 @@ const sidebarTabs = [
 const panelTabs = [
   { id: 'assistant', name: 'AI Assistant', icon: Bot },
   { id: 'terminal', name: 'Terminal', icon: Terminal },
+  { id: 'git', name: 'Source Control', icon: GitBranch },
   { id: 'problems', name: 'Problems', icon: Search },
 ]
 
 export function ProjectPage() {
   const { projectId } = useParams()
   const [activeSidebarTab, setActiveSidebarTab] = useState('explorer')
-  const [activePanelTab, setActivePanelTab] = useState('terminal')
+  const [activePanelTab, setActivePanelTab] = useState('assistant')
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [panelOpen, setPanelOpen] = useState(true)
+  const [sidebarWidth, setSidebarWidth] = useState(280)
+  const [panelWidth, setPanelWidth] = useState(320)
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set(['/']))
   
   // Editor tabs state
   const [openTabs, setOpenTabs] = useState<FileTab[]>([])
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null)
+
+  // Search panel state
+  const [showSearch, setShowSearch] = useState(false)
+
+  // Command palette state
+  const [showCommandPalette, setShowCommandPalette] = useState(false)
+
+  // Maximized panel states
+  const [maximizedPanel, setMaximizedPanel] = useState<'terminal' | 'git' | 'assistant' | null>(null)
 
   // Handle file click from tree
   const handleFileClick = useCallback(async (path: string) => {
@@ -110,6 +131,147 @@ export function ProjectPage() {
 
   const activeFile = openTabs.find(t => t.path === activeTabPath) || null
 
+  // Keyboard shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Ctrl+P / Cmd+P - Search files
+      if ((e.ctrlKey || e.metaKey) && e.key === 'p') {
+        e.preventDefault()
+        setShowSearch(true)
+        setActiveSidebarTab('search')
+      }
+      // Ctrl+Shift+P / Cmd+Shift+P - Command palette
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'P') {
+        e.preventDefault()
+        setShowCommandPalette(true)
+      }
+      // Ctrl+B / Cmd+B - Toggle sidebar
+      if ((e.ctrlKey || e.metaKey) && e.key === 'b') {
+        e.preventDefault()
+        setSidebarOpen(!sidebarOpen)
+      }
+      // Ctrl+` - Toggle terminal
+      if ((e.ctrlKey || e.metaKey) && e.key === '`') {
+        e.preventDefault()
+        if (maximizedPanel === 'terminal') {
+          setMaximizedPanel(null)
+        } else {
+          setMaximizedPanel('terminal')
+          setActivePanelTab('terminal')
+        }
+      }
+      // Ctrl+Shift+G - Toggle Git
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'G') {
+        e.preventDefault()
+        if (maximizedPanel === 'git') {
+          setMaximizedPanel(null)
+        } else {
+          setMaximizedPanel('git')
+          setActivePanelTab('git')
+        }
+      }
+      // Ctrl+Shift+A - Toggle AI Assistant
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'A') {
+        e.preventDefault()
+        if (maximizedPanel === 'assistant') {
+          setMaximizedPanel(null)
+        } else {
+          setMaximizedPanel('assistant')
+          setActivePanelTab('assistant')
+        }
+      }
+      // Ctrl+S - Save
+      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+        e.preventDefault()
+        if (activeFile?.isDirty) {
+          handleTabSave(activeFile.path, activeFile.content)
+        }
+      }
+      // Escape - Close panels/modals
+      if (e.key === 'Escape') {
+        setShowSearch(false)
+        setShowCommandPalette(false)
+        if (maximizedPanel) setMaximizedPanel(null)
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [sidebarOpen, maximizedPanel, activeFile, activePanelTab, handleTabSave])
+
+  // Command palette handlers
+  const handleNewFile = () => {
+    // Create new file in project root
+    const newPath = 'new-file.txt'
+    handleFileClick(newPath)
+  }
+
+  const handleNewFolder = () => {
+    // Would need a create folder API
+    console.log('New folder')
+  }
+
+  const handleSave = () => {
+    if (activeFile?.isDirty) {
+      handleTabSave(activeFile.path, activeFile.content)
+    }
+  }
+
+  const handleSaveAll = () => {
+    openTabs.filter(t => t.isDirty).forEach(tab => {
+      handleTabSave(tab.path, tab.content)
+    })
+  }
+
+  const handleToggleTerminal = () => {
+    if (maximizedPanel === 'terminal') {
+      setMaximizedPanel(null)
+    } else {
+      setMaximizedPanel('terminal')
+      setActivePanelTab('terminal')
+    }
+  }
+
+  const handleToggleGit = () => {
+    if (maximizedPanel === 'git') {
+      setMaximizedPanel(null)
+    } else {
+      setMaximizedPanel('git')
+      setActivePanelTab('git')
+    }
+  }
+
+  const handleToggleAI = () => {
+    if (maximizedPanel === 'assistant') {
+      setMaximizedPanel(null)
+    } else {
+      setMaximizedPanel('assistant')
+      setActivePanelTab('assistant')
+    }
+  }
+
+  const handleToggleExplorer = () => {
+    setSidebarOpen(!sidebarOpen)
+  }
+
+  const handleOpenSettings = () => {
+    console.log('Open settings')
+  }
+
+  const handleSearchFiles = () => {
+    setShowSearch(true)
+    setActiveSidebarTab('search')
+  }
+
+  const handleSearchSymbols = () => {
+    console.log('Search symbols')
+  }
+
+  const handleRunCommand = () => {
+    handleToggleTerminal()
+  }
+
+
   return (
     <div className="h-full flex flex-col overflow-hidden">
       {/* Top Bar */}
@@ -129,41 +291,56 @@ export function ProjectPage() {
           <span className="badge badge-primary text-xs">main</span>
         </div>
         <div className="flex items-center gap-1">
-          <button className="btn-ghost p-1.5" title="Search (Ctrl+P)">
+          <button 
+            onClick={() => { setShowSearch(true); setActiveSidebarTab('search'); }}
+            className="btn-ghost p-1.5" 
+            title="Search Files (Ctrl+P)"
+          >
             <Search className="h-4 w-4" />
           </button>
-          <button className="btn-ghost p-1.5" title="Command Palette (Ctrl+Shift+P)">
+          <button 
+            onClick={() => setShowCommandPalette(true)}
+            className="btn-ghost p-1.5" 
+            title="Command Palette (Ctrl+Shift+P)"
+          >
             <MoreVertical className="h-4 w-4" />
           </button>
         </div>
       </div>
 
-      <div className="flex-1 flex overflow-hidden">
-        {/* Sidebar */}
-        <aside
-          className={cn(
-            'flex flex-col border-r border-dark-border bg-dark-bgSecondary transition-all duration-200',
-            sidebarOpen ? 'w-80' : 'w-12'
-          )}
-        >
-          <div className="tabs border-b border-dark-border px-2">
-            {sidebarTabs.map((tab) => (
+      {/* Main Layout with Resizable Panels */}
+      <PanelGroup direction="horizontal" storageKey="project-layout">
+        {/* Sidebar Panel */}
+        <div className="relative flex flex-col" style={{ width: sidebarWidth, minWidth: 48, maxWidth: 600 }} role="region" aria-label="Sidebar">
+          <div className="h-9 flex items-center border-b border-dark-border bg-dark-bgSecondary px-2">
+            <div className="tabs flex-1">
+              {sidebarTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveSidebarTab(tab.id)}
+                  className={cn(
+                    'tab flex-1',
+                    activeSidebarTab === tab.id && 'tab-active'
+                  )}
+                  title={sidebarOpen ? undefined : tab.name}
+                >
+                  <tab.icon className="h-4 w-4" />
+                  {sidebarOpen && <span>{tab.name}</span>}
+                </button>
+              ))}
+            </div>
+            {sidebarOpen && (
               <button
-                key={tab.id}
-                onClick={() => setActiveSidebarTab(tab.id)}
-                className={cn(
-                  'tab flex-1',
-                  activeSidebarTab === tab.id && 'tab-active'
-                )}
-                title={sidebarOpen ? undefined : tab.name}
+                onClick={() => setSidebarOpen(false)}
+                className="btn-ghost p-1 ml-1"
+                title="Collapse Sidebar"
               >
-                <tab.icon className="h-4 w-4" />
-                {sidebarOpen && <span>{tab.name}</span>}
+                <ChevronLeft className="h-4 w-4" />
               </button>
-            ))}
+            )}
           </div>
 
-          <div className="flex-1 overflow-y-auto p-2">
+          <div className="flex-1 overflow-hidden">
             {activeSidebarTab === 'explorer' && (
               <FileTree
                 projectId={projectId!}
@@ -174,30 +351,62 @@ export function ProjectPage() {
               />
             )}
             {activeSidebarTab === 'search' && (
-              <div className="text-center py-8 text-dark-textMuted">
-                Search functionality coming soon
-              </div>
+              <SearchPanel
+                projectId={projectId!}
+                onOpenFile={handleFileClick}
+                onClose={() => setShowSearch(false)}
+              />
             )}
             {activeSidebarTab === 'git' && (
-              <div className="text-center py-8 text-dark-textMuted">
-                Git integration coming soon
-              </div>
+              <GitPanel
+                projectId={projectId!}
+                onClose={() => setActiveSidebarTab('explorer')}
+                onMaximize={() => { setMaximizedPanel('git'); setActivePanelTab('git'); }}
+              />
             )}
             {activeSidebarTab === 'terminal' && (
-              <div className="text-center py-8 text-dark-textMuted">
-                Terminal panel (use right panel)
-              </div>
+              <TerminalPanel
+                projectId={projectId!}
+                onClose={() => setActiveSidebarTab('explorer')}
+                onMaximize={() => { setMaximizedPanel('terminal'); setActivePanelTab('terminal'); }}
+              />
             )}
             {activeSidebarTab === 'assistant' && (
-              <div className="text-center py-8 text-dark-textMuted">
-                AI Assistant (use right panel)
-              </div>
+              <AIAssistant
+                projectId={projectId!}
+                onClose={() => setActiveSidebarTab('explorer')}
+                onMaximize={() => { setMaximizedPanel('assistant'); setActivePanelTab('assistant'); }}
+              />
             )}
           </div>
-        </aside>
+
+          {/* Sidebar Resize Handle */}
+          <div
+            className="absolute right-0 top-0 w-1 h-full cursor-col-resize select-none hover:bg-primary-500/20 transition-colors"
+            onMouseDown={(e) => {
+              e.preventDefault()
+              const startX = e.clientX
+              const startWidth = sidebarWidth
+              const handleMove = (moveEvent: MouseEvent) => {
+                const newWidth = Math.max(48, Math.min(600, startWidth + (moveEvent.clientX - startX)))
+                setSidebarWidth(newWidth)
+              }
+              const handleUp = () => {
+                document.removeEventListener('mousemove', handleMove)
+                document.removeEventListener('mouseup', handleUp)
+              }
+              document.addEventListener('mousemove', handleMove)
+              document.addEventListener('mouseup', handleUp)
+            }}
+          >
+            <div className="h-full flex items-center justify-center">
+              <div className="w-px h-8 bg-dark-border" />
+            </div>
+          </div>
+        </div>
 
         {/* Editor Area */}
-        <div className="flex-1 flex flex-col overflow-hidden">
+        <div className="flex-1 flex flex-col overflow-hidden min-w-0">
           {/* Editor Tabs */}
           <EditorTabs
             tabs={openTabs}
@@ -217,69 +426,151 @@ export function ProjectPage() {
         </div>
 
         {/* Right Panel */}
-        <aside
-          className={cn(
-            'flex flex-col border-l border-dark-border bg-dark-bgSecondary transition-all duration-200',
-            panelOpen ? 'w-96' : 'w-0'
-          )}
-        >
-          <div className="tabs border-b border-dark-border px-2">
-            {panelTabs.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActivePanelTab(tab.id)}
-                className={cn(
-                  'tab flex-1',
-                  activePanelTab === tab.id && 'tab-active'
-                )}
-              >
-                <tab.icon className="h-4 w-4" />
-                <span>{tab.name}</span>
-              </button>
-            ))}
+        <div className="relative flex flex-col" style={{ width: panelWidth, minWidth: 48, maxWidth: 800 }} role="region" aria-label="Panel">
+          <div className="h-9 flex items-center justify-between border-b border-dark-border bg-dark-bgSecondary px-2">
+            <div className="tabs flex-1">
+              {panelTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => { setActivePanelTab(tab.id); setMaximizedPanel(null); }}
+                  className={cn(
+                    'tab flex-1',
+                    activePanelTab === tab.id && 'tab-active'
+                  )}
+                >
+                  <tab.icon className="h-4 w-4" />
+                  <span>{tab.name}</span>
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1">
+              {panelOpen && (
+                <button
+                  onClick={() => setPanelOpen(false)}
+                  className="btn-ghost p-1"
+                  title="Collapse Panel"
+                >
+                  <ChevronRightIcon className="h-4 w-4" />
+                </button>
+              )}
+            </div>
           </div>
+
           <div className="flex-1 overflow-hidden">
-            {activePanelTab === 'assistant' && (
-              <div className="p-4 h-full flex flex-col">
-                <div className="flex-1 overflow-y-auto space-y-4 mb-4">
-                  <div className="flex gap-3">
-                    <div className="w-8 h-8 rounded-full bg-primary-500/20 flex items-center justify-center text-primary-400 flex-shrink-0">
-                      <Bot className="h-4 w-4" />
-                    </div>
-                    <div className="flex-1 bg-dark-bgTertiary rounded-xl p-3">
-                      <p className="text-sm text-dark-textSecondary">Hello! I'm your AI assistant. How can I help you with your project today?</p>
+            {maximizedPanel ? (
+              <div className="h-full">
+                {maximizedPanel === 'terminal' && (
+                  <TerminalPanel
+                    projectId={projectId!}
+                    onClose={() => setMaximizedPanel(null)}
+                    onMaximize={() => setMaximizedPanel(null)}
+                    isMaximized={true}
+                  />
+                )}
+                {maximizedPanel === 'git' && (
+                  <GitPanel
+                    projectId={projectId!}
+                    onClose={() => setMaximizedPanel(null)}
+                    onMaximize={() => setMaximizedPanel(null)}
+                    isMaximized={true}
+                  />
+                )}
+                {maximizedPanel === 'assistant' && (
+                  <AIAssistant
+                    projectId={projectId!}
+                    onClose={() => setMaximizedPanel(null)}
+                    onMaximize={() => setMaximizedPanel(null)}
+                    isMaximized={true}
+                  />
+                )}
+              </div>
+            ) : (
+              <>
+                {activePanelTab === 'assistant' && (
+                  <AIAssistant
+                    projectId={projectId!}
+                    onClose={() => setPanelOpen(false)}
+                    onMaximize={() => { setMaximizedPanel('assistant'); }}
+                  />
+                )}
+                {activePanelTab === 'terminal' && (
+                  <TerminalPanel
+                    projectId={projectId!}
+                    onClose={() => setPanelOpen(false)}
+                    onMaximize={() => { setMaximizedPanel('terminal'); }}
+                  />
+                )}
+                {activePanelTab === 'git' && (
+                  <GitPanel
+                    projectId={projectId!}
+                    onClose={() => setPanelOpen(false)}
+                    onMaximize={() => { setMaximizedPanel('git'); }}
+                  />
+                )}
+                {activePanelTab === 'problems' && (
+                  <div className="h-full flex items-center justify-center text-dark-textMuted">
+                    <div className="text-center">
+                      <Search className="h-12 w-12 mx-auto mb-4 opacity-30" />
+                      <p className="text-lg">No problems detected</p>
                     </div>
                   </div>
-                </div>
-                <div className="flex gap-2">
-                  <input type="text" placeholder="Ask me anything..." className="input flex-1" />
-                  <button className="btn-primary">Send</button>
-                </div>
-              </div>
-            )}
-            {activePanelTab === 'terminal' && (
-              <div className="h-full flex flex-col">
-                <div className="flex-1 bg-dark-bg p-4 font-mono text-sm overflow-y-auto">
-                  <div className="text-green-400">user@container:/workspace$ </div>
-                  <div className="text-dark-textSecondary">Welcome to the AI Engineering Platform terminal!</div>
-                  <div className="text-dark-textSecondary">Type 'help' for available commands.</div>
-                  <div className="mt-2 flex items-center gap-2">
-                    <span className="text-green-400">user@container:/workspace$ </span>
-                    <input type="text" className="flex-1 bg-transparent border-none outline-none text-dark-text font-mono text-sm" autoFocus />
-                  </div>
-                </div>
-              </div>
-            )}
-            {activePanelTab === 'problems' && (
-              <div className="p-4 h-full">
-                <div className="text-center py-8 text-dark-textMuted">
-                  No problems detected
-                </div>
-              </div>
+                )}
+              </>
             )}
           </div>
-        </aside>
-      </div>
+
+          {/* Panel Resize Handle */}
+          <div
+            className="absolute left-0 top-0 w-1 h-full cursor-col-resize select-none hover:bg-primary-500/20 transition-colors"
+            onMouseDown={(e) => {
+              e.preventDefault()
+              const startX = e.clientX
+              const startWidth = panelWidth
+              const handleMove = (moveEvent: MouseEvent) => {
+                const newWidth = Math.max(48, Math.min(800, startWidth - (moveEvent.clientX - startX)))
+                setPanelWidth(newWidth)
+              }
+              const handleUp = () => {
+                document.removeEventListener('mousemove', handleMove)
+                document.removeEventListener('mouseup', handleUp)
+              }
+              document.addEventListener('mousemove', handleMove)
+              document.addEventListener('mouseup', handleUp)
+            }}
+          >
+            <div className="h-full flex items-center justify-center">
+              <div className="w-px h-8 bg-dark-border" />
+            </div>
+          </div>
+        </div>
+      </PanelGroup>
+
+      {/* Search Panel Overlay */}
+      {showSearch && (
+        <SearchPanel
+          projectId={projectId!}
+          onOpenFile={handleFileClick}
+          onClose={() => setShowSearch(false)}
+        />
+      )}
+
+      {/* Command Palette Overlay */}
+      <CommandPalette
+        isOpen={showCommandPalette}
+        onClose={() => setShowCommandPalette(false)}
+        onNewFile={handleNewFile}
+        onNewFolder={handleNewFolder}
+        onSave={handleSave}
+        onSaveAll={handleSaveAll}
+        onToggleTerminal={handleToggleTerminal}
+        onToggleGit={handleToggleGit}
+        onToggleAI={handleToggleAI}
+        onToggleExplorer={handleToggleExplorer}
+        onOpenSettings={handleOpenSettings}
+        onSearchFiles={handleSearchFiles}
+        onSearchSymbols={handleSearchSymbols}
+        onRunCommand={handleRunCommand}
+      />
     </div>
   )
 }

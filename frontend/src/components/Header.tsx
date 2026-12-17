@@ -1,6 +1,5 @@
-import { Menu, Bell, Search, User, LogOut, ChevronDown, Sun, Moon } from 'lucide-react'
+import { Menu, Bell, Search, User, LogOut, ChevronDown } from 'lucide-react'
 import { useState, useRef, useEffect } from 'react'
-import { cn } from '../utils/cn'
 import { useAuthStore } from '../store/authStore'
 
 export function Header({ onLogout }: { onLogout: () => void }) {

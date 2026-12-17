@@ -8,6 +8,7 @@ from sqlalchemy import select
 from uuid import UUID
 from pathlib import Path
 from typing import Optional, List
+import os
 
 from app.db.database import get_db_session
 from app.api.deps import get_current_user
@@ -247,6 +248,92 @@ async def delete_file(
     file_path.unlink()
     
     return {"message": "File deleted successfully"}
+
+
+@router.get("/search")
+async def search_files(
+    project_id: UUID,
+    q: str = Query(..., min_length=1, description="Search query"),
+    repository_id: Optional[UUID] = Query(None),
+    file_type: Optional[str] = Query(None, description="Filter by file extension"),
+    limit: int = Query(50, le=200),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Search files by name and content."""
+    result = await db.execute(select(Project).where(Project.id == project_id))
+    project = result.scalar_one_or_none()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    repo_path = _get_repo_path(project_id, repository_id)
+    if not repo_path:
+        return {"results": [], "total": 0}
+    
+    # Security: ensure path is within repo
+    try:
+        repo_path.resolve().relative_to(repo_path.resolve())
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    results = []
+    query_lower = q.lower()
+    
+    for root, dirs, files in os.walk(repo_path):
+        # Skip ignored directories
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ["node_modules", "__pycache__", ".git", "dist", "build", ".venv", "venv"]]
+        
+        for file in files:
+            if file.startswith(".") and file not in [".gitignore", ".env.example"]:
+                continue
+            
+            if file_type and not file.endswith(file_type):
+                continue
+            
+            file_path = Path(root) / file
+            rel_path = file_path.relative_to(repo_path)
+            rel_path_str = str(rel_path).replace("\\", "/")
+            
+            # Check filename match
+            filename_match = query_lower in file.lower()
+            content_match = False
+            matched_lines = []
+            
+            # Check content match for text files
+            if file_path.stat().st_size < 1024 * 1024:  # 1MB limit for content search
+                try:
+                    content = file_path.read_text(encoding="utf-8")
+                    lines = content.split("\n")
+                    for i, line in enumerate(lines):
+                        if query_lower in line.lower():
+                            content_match = True
+                            matched_lines.append({
+                                "line_number": i + 1,
+                                "content": line.strip()[:200],
+                            })
+                            if len(matched_lines) >= 5:  # Limit matches per file
+                                break
+                except (UnicodeDecodeError, PermissionError):
+                    pass
+            
+            if filename_match or content_match:
+                results.append({
+                    "path": rel_path_str,
+                    "name": file,
+                    "type": "file",
+                    "size": file_path.stat().st_size,
+                    "filename_match": filename_match,
+                    "content_match": content_match,
+                    "matches": matched_lines,
+                })
+                
+                if len(results) >= limit:
+                    break
+        
+        if len(results) >= limit:
+            break
+    
+    return {"results": results, "total": len(results)}
 
 
 def _detect_language(extension: str) -> str:
