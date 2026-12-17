@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
-from .config import settings
+from app.core.config import settings
 
 
 class Database:
@@ -98,4 +98,7 @@ class Database:
 db = Database()
 
 
-async get_db_session = db.session
+async def get_db_session():
+    """Get database session."""
+    async with db.session() as session:
+        yield session

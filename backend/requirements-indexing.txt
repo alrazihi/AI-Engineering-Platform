@@ -1,0 +1,40 @@
+# Indexing Service Dependencies
+
+# Tree-sitter parsers
+tree-sitter==0.21.3
+tree-sitter-python==0.21.3
+tree-sitter-javascript==0.21.1
+tree-sitter-typescript==0.21.2
+tree-sitter-go==0.20.2
+tree-sitter-rust==0.20.8
+tree-sitter-java==0.20.6
+tree-sitter-cpp==0.20.2
+tree-sitter-c-sharp==0.20.1
+tree-sitter-php==0.20.3
+tree-sitter-ruby==0.20.4
+tree-sitter-elixir==0.20.2
+tree-sitter-kotlin==0.20.1
+tree-sitter-swift==0.20.1
+tree-sitter-scala==0.20.1
+
+# Embeddings
+sentence-transformers==2.7.0
+torch==2.4.1
+transformers==4.41.2
+accelerate==0.32.1
+
+# Vector DB
+pgvector==0.2.5
+qdrant-client==1.9.1
+
+# Async
+aiofiles==23.2.1
+asyncpg==0.29.0
+
+# Git
+gitpython==3.1.43
+dulwich==0.21.6
+
+# Utilities
+pyyaml==6.0.1
+xxhash==3.4.1

@@ -260,7 +260,8 @@ class User(UUIDMixin, TimestampMixin, Base):
 
     # Relationships
     organization_memberships: Mapped[list[OrganizationMember]] = relationship(
-        back_populates="user", cascade="all, delete-orphan"
+        back_populates="user", cascade="all, delete-orphan",
+        foreign_keys="OrganizationMember.user_id"
     )
     workspace_memberships: Mapped[list[WorkspaceMember]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
@@ -399,7 +400,7 @@ class OrganizationMember(UUIDMixin, TimestampMixin, Base):
     joined_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     organization: Mapped[Organization] = relationship(back_populates="members")
-    user: Mapped[User] = relationship(back_populates="organization_memberships")
+    user: Mapped[User] = relationship(back_populates="organization_memberships", foreign_keys=[user_id])
     invited_by: Mapped[Optional[User]] = relationship(foreign_keys=[invited_by_id])
 
     __table_args__ = (
@@ -684,7 +685,7 @@ class CodeSymbol(UUIDMixin, TimestampMixin, Base):
     parameters: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
     return_type: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     complexity: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    extra_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
     repository: Mapped[Repository] = relationship(back_populates="code_symbols")
     file: Mapped[IndexedFile] = relationship(back_populates="symbols")
@@ -796,7 +797,7 @@ class AgentTask(UUIDMixin, TimestampMixin, Base):
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     total_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     total_cost: Mapped[float] = mapped_column(default=0.0, nullable=False)
-    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    task_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
     project: Mapped[Project] = relationship(back_populates="agent_tasks")
     creator: Mapped[User] = relationship(back_populates="agent_tasks")
@@ -996,7 +997,7 @@ class Conversation(UUIDMixin, TimestampMixin, Base):
     max_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     is_pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    conversation_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
     project: Mapped[Optional[Project]] = relationship(back_populates="conversations")
     user: Mapped[User] = relationship(back_populates="conversations")
@@ -1027,7 +1028,7 @@ class Message(UUIDMixin, TimestampMixin, Base):
     tokens_input: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     tokens_output: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     cost: Mapped[float] = mapped_column(default=0.0, nullable=False)
-    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    message_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages")
 
@@ -1138,7 +1139,7 @@ class ReviewRequest(UUIDMixin, TimestampMixin, Base):
     closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     base_commit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     head_commit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    review_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
     project: Mapped[Project] = relationship(back_populates="review_requests")
     author: Mapped[User] = relationship(foreign_keys=[author_id])
@@ -1303,7 +1304,7 @@ class UsageMetric(UUIDMixin, TimestampMixin, Base):
     metric_name: Mapped[str] = mapped_column(String(100), nullable=False)
     value: Mapped[float] = mapped_column(default=0.0, nullable=False)
     unit: Mapped[str] = mapped_column(String(20), default="count", nullable=False)
-    metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    metric_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     recorded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

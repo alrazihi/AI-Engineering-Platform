@@ -117,6 +117,9 @@ class Settings(BaseSettings):
     execution_default_disk_mb: int = 10240
     execution_default_timeout: int = 300
 
+    # Projects storage
+    projects_root: str = "/workspace/projects"
+
     # AI Providers
     openai_api_key: Optional[str] = None
     openai_org_id: Optional[str] = None
