@@ -13,14 +13,9 @@ from app.api.v1.repositories import router as repositories_router
 from app.api.v1.indexing import router as indexing_router
 from app.api.v1.assistant import router as assistant_router
 from app.api.v1.agents import router as agents_router
-from app.api.v1.editor import router as editor_router
 from app.api.v1.terminal import router as terminal_router
 from app.api.v1.git import router as git_router
-from app.api.v1.reviews import router as reviews_router
-from app.api.v1.memory import router as memory_router
-from app.api.v1.providers import router as providers_router
-from app.api.v1.monitoring import router as monitoring_router
-from app.api.v1.admin import router as admin_router
+from app.api.v1.files import router as files_router
 
 
 api_router = APIRouter()
@@ -37,11 +32,6 @@ api_router.include_router(repositories_router, prefix="/repositories", tags=["Re
 api_router.include_router(indexing_router, prefix="/indexing", tags=["Indexing"])
 api_router.include_router(assistant_router, prefix="/assistant", tags=["Assistant"])
 api_router.include_router(agents_router, prefix="/agents", tags=["Agents"])
-api_router.include_router(editor_router, prefix="/editor", tags=["Editor"])
+api_router.include_router(files_router, tags=["Files"])
 api_router.include_router(terminal_router, prefix="/terminal", tags=["Terminal"])
 api_router.include_router(git_router, prefix="/git", tags=["Git"])
-api_router.include_router(reviews_router, prefix="/reviews", tags=["Reviews"])
-api_router.include_router(memory_router, prefix="/memory", tags=["Memory"])
-api_router.include_router(providers_router, prefix="/providers", tags=["Providers"])
-api_router.include_router(monitoring_router, prefix="/monitoring", tags=["Monitoring"])
-api_router.include_router(admin_router, prefix="/admin", tags=["Admin"])

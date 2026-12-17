@@ -1,5 +1,13 @@
 import axios, { AxiosInstance, InternalAxiosRequestConfig } from 'axios'
 
+export interface FileTreeItem {
+  name: string
+  path: string
+  type: 'file' | 'directory'
+  size?: number
+  children?: FileTreeItem[]
+}
+
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
 
 class ApiService {
@@ -127,9 +135,30 @@ class ApiService {
   }
 
   // Generic request method
-  async request<T>(method: string, url: string, data?: unknown): Promise<T> {
-    const response = await this.client.request({ method, url, data })
+  async request<T>(method: string, url: string, data?: unknown, params?: Record<string, any>): Promise<T> {
+    const response = await this.client.request({ method, url, data, params })
     return response.data
+  }
+
+  // Files
+  async getFileTree(projectId: string): Promise<{ tree: FileTreeItem[] }> {
+    return this.request('GET', `/projects/${projectId}/files/tree`)
+  }
+
+  async getFileContent(projectId: string, path: string): Promise<{ content: string; language: string; size: number; lines: number }> {
+    return this.request('GET', `/projects/${projectId}/files/content`, undefined, { path })
+  }
+
+  async saveFileContent(projectId: string, path: string, content: string): Promise<{ path: string; size: number; lines: number; message: string }> {
+    return this.request('PUT', `/projects/${projectId}/files/content`, { path, content })
+  }
+
+  async createFile(projectId: string, path: string, content: string = ''): Promise<{ path: string; size: number; lines: number; message: string }> {
+    return this.request('POST', `/projects/${projectId}/files/create`, { path, content })
+  }
+
+  async deleteFile(projectId: string, path: string): Promise<{ message: string }> {
+    return this.request('DELETE', `/projects/${projectId}/files/delete`, undefined, { path })
   }
 
   getClient() {

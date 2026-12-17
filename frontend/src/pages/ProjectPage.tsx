@@ -1,112 +1,11 @@
-import { useState } from 'react'
-import { Outlet, useParams, NavLink } from 'react-router-dom'
+import { useState, useCallback } from 'react'
+import { useParams, NavLink } from 'react-router-dom'
 import { ChevronRight, FileCode, Terminal, Bot, GitBranch, Search, MoreVertical } from 'lucide-react'
 import { cn } from '../utils/cn'
+import { api } from '../services/api'
+import { MonacoEditor, EditorTabs, FileTree, FileTab, detectLanguage } from '../components/MonacoEditor'
 
-const mockFileTree = {
-  name: 'ai-engineering-platform',
-  type: 'directory',
-  path: '/',
-  children: [
-    {
-      name: 'src',
-      type: 'directory',
-      path: '/src',
-      children: [
-        { name: 'components', type: 'directory', path: '/src/components', children: [
-          { name: 'Sidebar.tsx', type: 'file', path: '/src/components/Sidebar.tsx' },
-          { name: 'Header.tsx', type: 'file', path: '/src/components/Header.tsx' },
-          { name: 'Layout.tsx', type: 'file', path: '/src/components/Layout.tsx' },
-        ]},
-        { name: 'pages', type: 'directory', path: '/src/pages', children: [
-          { name: 'DashboardPage.tsx', type: 'file', path: '/src/pages/DashboardPage.tsx' },
-          { name: 'ProjectPage.tsx', type: 'file', path: '/src/pages/ProjectPage.tsx' },
-        ]},
-        { name: 'services', type: 'directory', path: '/src/services', children: [
-          { name: 'api.ts', type: 'file', path: '/src/services/api.ts' },
-        ]},
-        { name: 'store', type: 'directory', path: '/src/store', children: [
-          { name: 'authStore.ts', type: 'file', path: '/src/store/authStore.ts' },
-        ]},
-        { name: 'App.tsx', type: 'file', path: '/src/App.tsx' },
-        { name: 'main.tsx', type: 'file', path: '/src/main.tsx' },
-      ]
-    },
-    {
-      name: 'public',
-      type: 'directory',
-      path: '/public',
-      children: [
-        { name: 'favicon.svg', type: 'file', path: '/public/favicon.svg' },
-      ]
-    },
-    { name: 'package.json', type: 'file', path: '/package.json' },
-    { name: 'tsconfig.json', type: 'file', path: '/tsconfig.json' },
-    { name: 'vite.config.ts', type: 'file', path: '/vite.config.ts' },
-    { name: 'tailwind.config.js', type: 'file', path: '/tailwind.config.js' },
-    { name: 'README.md', type: 'file', path: '/README.md' },
-  ]
-}
-
-function FileTreeItem({ item, depth = 0, onClick, selectedPath }: { 
-  item: any; 
-  depth?: number; 
-  onClick: (path: string) => void;
-  selectedPath: string | null;
-}) {
-  const [expanded, setExpanded] = useState(true)
-  const isSelected = selectedPath === item.path
-  const hasChildren = item.type === 'directory' && item.children && item.children.length > 0
-
-  const handleClick = (e: React.MouseEvent) => {
-    e.stopPropagation()
-    if (hasChildren) {
-      setExpanded(!expanded)
-    } else {
-      onClick(item.path)
-    }
-  }
-
-  const getIcon = () => {
-    if (item.type === 'directory') {
-      return <ChevronRight className={cn('h-4 w-4 transition-transform', expanded && 'rotate-90')} />
-    }
-    return <FileCode className="h-4 w-4 text-dark-textMuted" />
-  }
-
-  return (
-    <div>
-      <button
-        onClick={handleClick}
-        className={cn(
-          'w-full flex items-center gap-2 px-2 py-1.5 rounded text-sm transition-colors',
-          'hover:bg-dark-bgTertiary',
-          isSelected && 'bg-dark-bg text-dark-text',
-          depth > 0 && 'pl-6'
-        )}
-        style={{ paddingLeft: `${12 + depth * 12}px` }}
-      >
-        {getIcon()}
-        <span className="truncate flex-1">{item.name}</span>
-      </button>
-      {hasChildren && expanded && (
-        <div>
-          {item.children!.map((child: any) => (
-            <FileTreeItem
-              key={child.path}
-              item={child}
-              depth={depth + 1}
-              onClick={onClick}
-              selectedPath={selectedPath}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-const tabs = [
+const sidebarTabs = [
   { id: 'explorer', name: 'Explorer', icon: FileCode },
   { id: 'search', name: 'Search', icon: Search },
   { id: 'git', name: 'Source Control', icon: GitBranch },
@@ -114,15 +13,106 @@ const tabs = [
   { id: 'assistant', name: 'AI Assistant', icon: Bot },
 ]
 
+const panelTabs = [
+  { id: 'assistant', name: 'AI Assistant', icon: Bot },
+  { id: 'terminal', name: 'Terminal', icon: Terminal },
+  { id: 'problems', name: 'Problems', icon: Search },
+]
+
 export function ProjectPage() {
   const { projectId } = useParams()
-  const [activeTab, setActiveTab] = useState('explorer')
-  const [selectedFile, setSelectedFile] = useState<string | null>('/src/App.tsx')
+  const [activeSidebarTab, setActiveSidebarTab] = useState('explorer')
+  const [activePanelTab, setActivePanelTab] = useState('terminal')
   const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [panelOpen, setPanelOpen] = useState('terminal')
+  const [panelOpen, setPanelOpen] = useState(true)
+  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set(['/']))
+  
+  // Editor tabs state
+  const [openTabs, setOpenTabs] = useState<FileTab[]>([])
+  const [activeTabPath, setActiveTabPath] = useState<string | null>(null)
+
+  // Handle file click from tree
+  const handleFileClick = useCallback(async (path: string) => {
+    setSelectedFilePath(path)
+    
+    // Check if already open
+    const existingTab = openTabs.find(t => t.path === path)
+    if (existingTab) {
+      setActiveTabPath(path)
+      return
+    }
+
+    // Fetch file content
+    try {
+      const fileData = await api.getFileContent(projectId!, path) as { content: string; language: string }
+      const newTab: FileTab = {
+        path,
+        name: path.split('/').pop() || path,
+        language: fileData.language || detectLanguage(path),
+        content: fileData.content,
+        isDirty: false,
+        isActive: true,
+      }
+      
+      setOpenTabs(prev => prev.map(t => ({ ...t, isActive: false })).concat(newTab))
+      setActiveTabPath(path)
+    } catch (error) {
+      console.error('Failed to load file:', error)
+    }
+  }, [projectId, openTabs])
+
+  const handleTabClick = useCallback((path: string) => {
+    setActiveTabPath(path)
+    setOpenTabs(prev => prev.map(t => ({ ...t, isActive: t.path === path })))
+  }, [])
+
+  const handleTabClose = useCallback((path: string, e: React.MouseEvent) => {
+    e.stopPropagation()
+    setOpenTabs(prev => {
+      const filtered = prev.filter(t => t.path !== path)
+      if (activeTabPath === path) {
+        const newActive = filtered[filtered.length - 1]?.path || null
+        setActiveTabPath(newActive)
+      }
+      return filtered.map(t => ({ ...t, isActive: t.path === (activeTabPath === path ? filtered[filtered.length - 1]?.path : activeTabPath) }))
+    })
+  }, [activeTabPath])
+
+  const handleContentChange = useCallback((path: string, content: string) => {
+    setOpenTabs(prev => prev.map(t => 
+      t.path === path ? { ...t, content, isDirty: true } : t
+    ))
+  }, [])
+
+  const handleTabSave = useCallback(async (path: string, content: string) => {
+    try {
+      await api.saveFileContent(projectId!, path, content)
+      setOpenTabs(prev => prev.map(t => 
+        t.path === path ? { ...t, isDirty: false } : t
+      ))
+    } catch (error) {
+      console.error('Failed to save file:', error)
+    }
+  }, [projectId])
+
+  const handleFolderToggle = useCallback((path: string) => {
+    setExpandedFolders(prev => {
+      const next = new Set(prev)
+      if (next.has(path)) {
+        next.delete(path)
+      } else {
+        next.add(path)
+      }
+      return next
+    })
+  }, [])
+
+  const activeFile = openTabs.find(t => t.path === activeTabPath) || null
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
+      {/* Top Bar */}
       <div className="h-10 flex items-center justify-between px-3 border-b border-dark-border bg-dark-bgSecondary">
         <div className="flex items-center gap-2">
           <NavLink
@@ -157,13 +147,13 @@ export function ProjectPage() {
           )}
         >
           <div className="tabs border-b border-dark-border px-2">
-            {tabs.map((tab) => (
+            {sidebarTabs.map((tab) => (
               <button
                 key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => setActiveSidebarTab(tab.id)}
                 className={cn(
                   'tab flex-1',
-                  activeTab === tab.id && 'tab-active'
+                  activeSidebarTab === tab.id && 'tab-active'
                 )}
                 title={sidebarOpen ? undefined : tab.name}
               >
@@ -174,23 +164,33 @@ export function ProjectPage() {
           </div>
 
           <div className="flex-1 overflow-y-auto p-2">
-            {activeTab === 'explorer' && (
-              <div>
-                <FileTreeItem
-                  item={mockFileTree}
-                  onClick={setSelectedFile}
-                  selectedPath={selectedFile}
-                />
-              </div>
+            {activeSidebarTab === 'explorer' && (
+              <FileTree
+                projectId={projectId!}
+                selectedPath={selectedFilePath}
+                onFileClick={handleFileClick}
+                onFolderToggle={handleFolderToggle}
+                expandedFolders={expandedFolders}
+              />
             )}
-            {activeTab === 'search' && (
+            {activeSidebarTab === 'search' && (
               <div className="text-center py-8 text-dark-textMuted">
                 Search functionality coming soon
               </div>
             )}
-            {activeTab === 'git' && (
+            {activeSidebarTab === 'git' && (
               <div className="text-center py-8 text-dark-textMuted">
                 Git integration coming soon
+              </div>
+            )}
+            {activeSidebarTab === 'terminal' && (
+              <div className="text-center py-8 text-dark-textMuted">
+                Terminal panel (use right panel)
+              </div>
+            )}
+            {activeSidebarTab === 'assistant' && (
+              <div className="text-center py-8 text-dark-textMuted">
+                AI Assistant (use right panel)
               </div>
             )}
           </div>
@@ -199,63 +199,20 @@ export function ProjectPage() {
         {/* Editor Area */}
         <div className="flex-1 flex flex-col overflow-hidden">
           {/* Editor Tabs */}
-          <div className="h-9 flex items-center border-b border-dark-border bg-dark-bgSecondary px-2 overflow-x-auto">
-            <div className="flex gap-1">
-              <button className={cn(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-t-lg text-sm font-medium transition-colors',
-                'border-b-2 border-transparent',
-                selectedFile === '/src/App.tsx' 
-                  ? 'text-dark-text border-primary-500 bg-dark-bg' 
-                  : 'text-dark-textSecondary hover:text-dark-text hover:bg-dark-bgTertiary'
-              )}>
-                <FileCode className="h-3.5 w-3.5" />
-                App.tsx
-                <button className="ml-1 p-0.5 hover:bg-dark-border rounded" aria-label="Close tab">×</button>
-              </button>
-              <button className={cn(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-t-lg text-sm font-medium transition-colors',
-                'border-b-2 border-transparent',
-                'text-dark-textSecondary hover:text-dark-text hover:bg-dark-bgTertiary'
-              )}>
-                <FileCode className="h-3.5 w-3.5" />
-                Sidebar.tsx
-                <button className="ml-1 p-0.5 hover:bg-dark-border rounded" aria-label="Close tab">×</button>
-              </button>
-            </div>
-            <button className="ml-2 btn-ghost p-1.5" title="New File">
-              <Plus className="h-4 w-4" />
-            </button>
-          </div>
+          <EditorTabs
+            tabs={openTabs}
+            onTabClick={handleTabClick}
+            onTabClose={handleTabClose}
+          />
 
           {/* Editor Content */}
           <div className="flex-1 relative overflow-hidden">
-            <div className="code-block h-full">
-              <pre className="text-dark-text">{`import React from 'react'
-import { BrowserRouter } from 'react-router-dom'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { App } from './App'
-import './index.css'
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 1000 * 60 * 5,
-      retry: 1,
-      refetchOnWindowFocus: false,
-    },
-  },
-})
-
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
-    </QueryClientProvider>
-  </React.StrictMode>
-)`}</pre>
-            </div>
+            <MonacoEditor
+              projectId={projectId!}
+              activeFile={activeFile}
+              onTabSave={handleTabSave}
+              onContentChange={handleContentChange}
+            />
           </div>
         </div>
 
@@ -267,17 +224,13 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           )}
         >
           <div className="tabs border-b border-dark-border px-2">
-            {[
-              { id: 'assistant', name: 'AI Assistant', icon: Bot },
-              { id: 'terminal', name: 'Terminal', icon: Terminal },
-              { id: 'problems', name: 'Problems', icon: Search },
-            ].map((tab) => (
+            {panelTabs.map((tab) => (
               <button
                 key={tab.id}
-                onClick={() => setPanelOpen(tab.id)}
+                onClick={() => setActivePanelTab(tab.id)}
                 className={cn(
                   'tab flex-1',
-                  panelOpen === tab.id && 'tab-active'
+                  activePanelTab === tab.id && 'tab-active'
                 )}
               >
                 <tab.icon className="h-4 w-4" />
@@ -286,7 +239,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
             ))}
           </div>
           <div className="flex-1 overflow-hidden">
-            {panelOpen === 'assistant' && (
+            {activePanelTab === 'assistant' && (
               <div className="p-4 h-full flex flex-col">
                 <div className="flex-1 overflow-y-auto space-y-4 mb-4">
                   <div className="flex gap-3">
@@ -304,7 +257,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
                 </div>
               </div>
             )}
-            {panelOpen === 'terminal' && (
+            {activePanelTab === 'terminal' && (
               <div className="h-full flex flex-col">
                 <div className="flex-1 bg-dark-bg p-4 font-mono text-sm overflow-y-auto">
                   <div className="text-green-400">user@container:/workspace$ </div>
@@ -317,7 +270,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
                 </div>
               </div>
             )}
-            {panelOpen === 'problems' && (
+            {activePanelTab === 'problems' && (
               <div className="p-4 h-full">
                 <div className="text-center py-8 text-dark-textMuted">
                   No problems detected
