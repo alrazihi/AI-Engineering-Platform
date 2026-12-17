@@ -1,27 +1,33 @@
 """
 Terminal and execution environment API routes.
+
+Provides traditional REST endpoints for execution environments and
+sessions, plus WebSocket streaming for real-time terminal output.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from uuid import UUID
-from typing import Optional, AsyncGenerator
+from typing import Optional, AsyncGenerator, Dict, Any
 import json
+import asyncio
 
 from app.db.database import get_db_session
 from app.api.deps import get_current_user
 from app.models.models import User, Project, ExecutionEnvironment, TerminalSession, TerminalCommand
+from app.services.terminal import ExecutionEnvironmentService, TerminalService, connection_manager
 from app.schemas.auth import (
     ExecutionEnvironment, ExecutionEnvironmentCreate,
     TerminalSession, TerminalSessionCreate,
     TerminalCommand, CommandExecute, CommandResult
 )
-from app.services.terminal import ExecutionEnvironmentService, TerminalService
 
 router = APIRouter(prefix="/terminal", tags=["Terminal"])
 
+
+# ---------- Execution Environment routes ----------
 
 @router.get("/projects/{project_id}/environments")
 async def list_environments(
@@ -34,10 +40,10 @@ async def list_environments(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    
+
     service = ExecutionEnvironmentService(db)
     envs = await service.list_environments(project_id)
-    
+
     return [
         {
             "id": str(e.id),
@@ -64,7 +70,7 @@ async def create_environment(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    
+
     service = ExecutionEnvironmentService(db)
     env = await service.create_environment(
         project_id=project_id,
@@ -121,6 +127,8 @@ async def stop_environment(
     return {"status": env.status}
 
 
+# ---------- Terminal Session routes ----------
+
 @router.post("/environments/{environment_id}/sessions", status_code=status.HTTP_201_CREATED)
 async def create_terminal_session(
     environment_id: UUID,
@@ -150,7 +158,18 @@ async def list_terminal_sessions(
     """List terminal sessions for an environment."""
     service = TerminalService(db)
     sessions = await service.list_sessions(environment_id)
-    return sessions
+    return [
+        {
+            "id": str(s.id),
+            "name": s.name,
+            "status": s.status,
+            "shell": s.shell,
+            "cols": s.cols,
+            "rows": s.rows,
+            "created_at": s.created_at.isoformat() if s.created_at else None,
+        }
+        for s in sessions
+    ]
 
 
 @router.get("/sessions/{session_id}")
@@ -164,7 +183,19 @@ async def get_terminal_session(
     session = await service.get_session(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    return session
+    return {
+        "id": str(session.id),
+        "name": session.name,
+        "status": session.status,
+        "shell": session.shell,
+        "cols": session.cols,
+        "rows": session.rows,
+        "user_id": str(session.user_id) if session.user_id else None,
+        "pid": session.pid,
+        "started_at": session.started_at.isoformat() if session.started_at else None,
+        "ended_at": session.ended_at.isoformat() if session.ended_at else None,
+        "created_at": session.created_at.isoformat() if session.created_at else None,
+    }
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -177,6 +208,8 @@ async def close_terminal_session(
     service = TerminalService(db)
     await service.close_session(session_id)
 
+
+# ---------- Command execution (polling) ----------
 
 @router.post("/sessions/{session_id}/commands")
 async def execute_command(
@@ -200,6 +233,92 @@ async def execute_command(
     )
 
 
+# ---------- Terminal Streaming (WebSocket) ----------
+
+@router.websocket("/sessions/{session_id}/stream")
+async def terminal_stream(
+    websocket: WebSocket,
+    session_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """WebSocket endpoint for real-time terminal output streaming.
+
+    Sends stdout/stderr chunks as they become available. Supports
+    interactive commands with timeout. The client sends a JSON message
+    with the command to execute, and the server streams output until
+    completion or timeout.
+    """
+    # Verify session exists
+    tservice = TerminalService(db)
+    session = await tservice.get_session(session_id)
+    if not session:
+        await websocket.close(code=4004, reason="Session not found")
+        return
+
+    env = await db.execute(
+        select(ExecutionEnvironment).where(ExecutionEnvironment.id == session.environment_id)
+    )
+    env = env.scalar_one_or_none()
+    if not env or not env.container_id:
+        await websocket.close(code=4004, reason="Environment not running")
+        return
+
+    await websocket.accept()
+    connection_manager.connect(str(session_id), websocket)
+
+    try:
+        # Wait for client's first message: the command to execute
+        msg = await websocket.receive_json()
+        command = msg.get("command", "")
+        timeout = msg.get("timeout", 30)
+
+        # Start streaming output to all connected clients
+        result = await tservice.stream_command_output(
+            session_id=session_id,
+            command=command,
+            timeout=timeout,
+            on_output=lambda chunk: connection_manager.broadcast(
+                session_id, {"type": "output", "chunk": chunk}
+            ),
+        )
+
+        # Send final result to all connected clients
+        await connection_manager.broadcast(
+            session_id, {
+                "type": "complete",
+                "exit_code": result.exit_code,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+                "duration_ms": result.duration_ms,
+                "timed_out": result.timed_out,
+                "terminated": result.terminated,
+            }
+        )
+
+        await websocket.close()
+    except WebSocketDisconnect:
+        connection_manager.disconnect(str(session_id), websocket)
+    except Exception as e:
+        try:
+            await connection_manager.broadcast(
+                session_id, {"type": "error", "message": str(e)}
+            )
+        except Exception:
+            pass
+        connection_manager.disconnect(str(session_id), websocket)
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        try:
+            await websocket.send_json({"type": "error", "message": str(e)})
+        except Exception:
+            pass
+        await websocket.close()
+
+
+# ---------- Session resize ----------
+
 @router.post("/sessions/{session_id}/resize")
 async def resize_session(
     session_id: UUID,
@@ -208,7 +327,6 @@ async def resize_session(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Resize terminal session."""
     service = TerminalService(db)
     success = await service.resize_session(session_id, cols, rows)
     if not success:

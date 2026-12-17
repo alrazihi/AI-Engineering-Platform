@@ -343,3 +343,55 @@ class GitPullRequest(BaseModel):
     remote: str = "origin"
     branch: Optional[str] = None
     rebase: bool = False
+
+
+# Review / PR Schemas
+class ReviewRequestCreate(BaseModel):
+    project_id: UUID
+    title: str
+    description: Optional[str] = None
+    source_branch: str
+    target_branch: str
+    reviewers: Optional[List[str]] = None
+    is_draft: bool = False
+
+
+class ReviewCommentCreate(BaseModel):
+    content: str
+    file_path: Optional[str] = None
+    line_number: Optional[int] = None
+    side: Optional[str] = None
+
+
+class ReviewRequest(BaseModel):
+    id: UUID
+    project_id: UUID
+    author_id: UUID
+    title: str
+    description: Optional[str] = None
+    source_branch: str
+    target_branch: str
+    status: str
+    is_draft: bool
+    reviewers: List[UUID]
+    approved_by: List[UUID]
+    changes_requested_by: List[UUID]
+    created_at: datetime
+    base_commit: Optional[str] = None
+    head_commit: Optional[str] = None
+
+
+class ReviewComment(BaseModel):
+    id: UUID
+    review_request_id: UUID
+    author_id: UUID
+    content: str
+    file_path: Optional[str] = None
+    line_number: Optional[int] = None
+    side: Optional[str] = None
+    is_resolved: bool = False
+    resolved_by_id: Optional[UUID] = None
+    resolved_at: Optional[datetime] = None
+    parent_id: Optional[UUID] = None
+    suggestion: Optional[str] = None
+    created_at: datetime

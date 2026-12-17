@@ -15,6 +15,7 @@ from app.api.v1.assistant import router as assistant_router
 from app.api.v1.agents import router as agents_router
 from app.api.v1.terminal import router as terminal_router
 from app.api.v1.git import router as git_router
+from app.api.v1.reviews import router as reviews_router
 from app.api.v1.files import router as files_router
 
 
@@ -35,3 +36,4 @@ api_router.include_router(agents_router, prefix="/agents", tags=["Agents"])
 api_router.include_router(files_router, tags=["Files"])
 api_router.include_router(terminal_router, prefix="/terminal", tags=["Terminal"])
 api_router.include_router(git_router, prefix="/git", tags=["Git"])
+api_router.include_router(reviews_router, prefix="/reviews", tags=["Reviews"])
