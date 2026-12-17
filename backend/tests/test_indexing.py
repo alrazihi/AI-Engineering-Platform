@@ -282,3 +282,165 @@ class TestEmbeddingGeneration:
         emb2 = embedding_generator.generate_embedding(text)
         
         assert emb1 == emb2
+
+
+class TestDependencyAnalyzer:
+    """Tests for DependencyAnalyzer."""
+    
+    def test_analyze_python_imports(self, tmp_path):
+        """Test extracting Python import dependencies."""
+        from app.services.indexing import DependencyAnalyzer
+        
+        # Create test files
+        main_py = tmp_path / "main.py"
+        main_py.write_text("""
+from utils.helpers import format_name
+import os
+import sys
+from pathlib import Path
+""")
+        
+        helpers_py = tmp_path / "utils" / "helpers.py"
+        helpers_py.parent.mkdir(parents=True)
+        helpers_py.write_text("""
+def format_name(name: str) -> str:
+    return name.strip().title()
+""")
+        
+        analyzer = DependencyAnalyzer([main_py, helpers_py], tmp_path)
+        deps = analyzer.analyze()
+        
+        # Should find imports from main.py to helpers.py
+        assert len(deps) >= 1
+        dep = deps[0]
+        assert dep["from_file"] == "main.py"
+        assert dep["dependency_type"].value == "import"
+        assert "helpers" in dep["to_file"] or "helpers" in dep.get("symbol_name", "")
+    
+    def test_analyze_javascript_imports(self, tmp_path):
+        """Test extracting JavaScript/TypeScript import dependencies."""
+        from app.services.indexing import DependencyAnalyzer
+        
+        app_js = tmp_path / "app.js"
+        app_js.write_text("""
+import { calculate } from './math.js';
+import React from 'react';
+const utils = require('./utils.js');
+""")
+        
+        math_js = tmp_path / "math.js"
+        math_js.write_text("export function calculate(x) { return x * 2; }")
+        
+        utils_js = tmp_path / "utils.js"
+        utils_js.write_text("module.exports = { helper: () => {} };")
+        
+        analyzer = DependencyAnalyzer([app_js, math_js, utils_js], tmp_path)
+        deps = analyzer.analyze()
+        
+        assert len(deps) >= 2  # math.js and utils.js
+        from_files = {d["from_file"] for d in deps}
+        assert "app.js" in from_files
+
+
+class TestCosineSimilarity:
+    """Tests for cosine similarity function."""
+    
+    def test_identical_vectors(self):
+        """Test similarity of identical vectors."""
+        from app.services.indexing import cosine_similarity
+        
+        v = [1.0, 2.0, 3.0]
+        assert cosine_similarity(v, v) == 1.0
+    
+    def test_orthogonal_vectors(self):
+        """Test similarity of orthogonal vectors."""
+        from app.services.indexing import cosine_similarity
+        
+        v1 = [1.0, 0.0, 0.0]
+        v2 = [0.0, 1.0, 0.0]
+        assert cosine_similarity(v1, v2) == 0.0
+    
+    def test_opposite_vectors(self):
+        """Test similarity of opposite vectors."""
+        from app.services.indexing import cosine_similarity
+        
+        v1 = [1.0, 0.0, 0.0]
+        v2 = [-1.0, 0.0, 0.0]
+        assert cosine_similarity(v1, v2) == -1.0
+    
+    def test_different_lengths(self):
+        """Test similarity with different length vectors."""
+        from app.services.indexing import cosine_similarity
+        
+        assert cosine_similarity([1.0, 2.0], [1.0, 2.0, 3.0]) == 0.0
+        assert cosine_similarity([], [1.0]) == 0.0
+
+
+class TestIndexingJobs:
+    """Tests for IndexJob creation and management."""
+    
+    @pytest.mark.asyncio
+    async def test_create_index_job(self, indexing_service, sample_repository):
+        """Test creating an indexing job."""
+        from app.models.models import JobType
+        
+        job = await indexing_service.create_index_job(
+            project_id=sample_repository.project_id,
+            job_type=JobType.INDEX,
+            repository_id=sample_repository.id,
+        )
+        
+        assert job.project_id == sample_repository.project_id
+        assert job.repository_id == sample_repository.id
+        assert job.job_type == JobType.INDEX
+        assert job.status.value == "pending"
+        assert job.progress_percent == 0
+    
+    @pytest.mark.asyncio
+    async def test_update_index_job(self, indexing_service, sample_repository):
+        """Test updating an indexing job."""
+        from app.models.models import JobType, JobStatus
+        
+        job = await indexing_service.create_index_job(
+            project_id=sample_repository.project_id,
+            job_type=JobType.INDEX,
+        )
+        
+        updated = await indexing_service.update_index_job(
+            job,
+            status=JobStatus.RUNNING,
+            progress_percent=50,
+            total_files=100,
+            files_processed=50,
+        )
+        
+        assert updated.status == JobStatus.RUNNING
+        assert updated.progress_percent == 50
+        assert updated.total_files == 100
+        assert updated.files_processed == 50
+    
+    @pytest.mark.asyncio
+    async def test_append_index_job_error(self, indexing_service, sample_repository):
+        """Test appending errors to indexing job."""
+        from app.models.models import JobType
+        
+        job = await indexing_service.create_index_job(
+            project_id=sample_repository.project_id,
+            job_type=JobType.INDEX,
+        )
+        
+        indexing_service.append_index_job_error(job, "Error 1")
+        indexing_service.append_index_job_error(job, "Error 2")
+        
+        assert len(job.errors) == 2
+        assert "Error 1" in job.errors
+        assert "Error 2" in job.errors
+
+
+class TestProjectContextModel:
+    """Tests for ProjectContext model (via integration)."""
+    
+    def test_model_import(self):
+        """Test that ProjectContext model can be imported."""
+        from app.models.models import ProjectContext
+        assert ProjectContext is not None

@@ -429,7 +429,7 @@ class ContextRetriever:
         max_files: int = 5,
         max_symbols: int = 20,
     ) -> Dict[str, Any]:
-        """Get relevant context for a query."""
+        """Get relevant context for a query with file paths and line ranges for citations."""
         # Get project repositories
         repos = await self.db.execute(
             select(Repository.id).where(Repository.project_id == project_id)
@@ -439,16 +439,24 @@ class ContextRetriever:
         if not repo_ids:
             return {"files": [], "symbols": [], "memory": []}
         
-        # Semantic search for files
+        # Semantic search for files - returns file_path, start_line, end_line, chunk_text, score
         primary_repo = repo_ids[0]
         search_results = await self.indexing.semantic_search(
             primary_repo, query, limit=max_files
         )
         
-        # Search symbols
-        symbols = await self.indexing.search_symbols(
-            primary_repo, query, limit=max_symbols
-        )
+        # Search symbols with file path and line ranges (join with IndexedFile)
+        symbols_stmt = select(
+            CodeSymbol, IndexedFile.path
+        ).join(
+            IndexedFile, CodeSymbol.file_id == IndexedFile.id
+        ).where(
+            CodeSymbol.repository_id == primary_repo,
+            CodeSymbol.name.ilike(f"%{query}%")
+        ).limit(max_symbols)
+        
+        symbols_result = await self.db.execute(symbols_stmt)
+        symbols_with_files = symbols_result.all()
         
         # Search memory
         memory = await self.db.execute(
@@ -459,7 +467,17 @@ class ContextRetriever:
         )
         
         return {
-            "files": search_results,
+            "files": [
+                {
+                    "file_path": r.get("file_path", ""),
+                    "language": r.get("language", ""),
+                    "start_line": r.get("start_line", 0),
+                    "end_line": r.get("end_line", 0),
+                    "content": r.get("chunk_text", ""),
+                    "score": r.get("score", 0.0),
+                }
+                for r in search_results
+            ],
             "symbols": [
                 {
                     "name": s.name,
@@ -467,9 +485,11 @@ class ContextRetriever:
                     "kind": s.kind,
                     "signature": s.signature,
                     "docstring": s.docstring,
-                    "file_path": "",  # Would need join
+                    "file_path": path,
+                    "start_line": s.start_line,
+                    "end_line": s.end_line,
                 }
-                for s in symbols
+                for s, path in symbols_with_files
             ],
             "memory": [
                 {
@@ -604,20 +624,20 @@ class AssistantService:
             return await self._complete_response(provider, request, conversation, message)
     
     def _build_system_prompt(self, conversation: Conversation, context: Optional[Dict]) -> str:
-        """Build system prompt with context."""
+        """Build system prompt with context, citation instructions, and fact/assumption rules."""
         base = conversation.system_prompt or "You are an expert software engineer assistant."
         
         if context:
             ctx_parts = []
             if context.get("files"):
-                ctx_parts.append("Relevant files:\n" + "\n".join(
-                    f"- {f.get('file_path', '')}: {f.get('content', '')[:200]}"
-                    for f in context["files"][:3]
+                ctx_parts.append("Relevant files (with line ranges):\n" + "\n".join(
+                    f"- {f.get('file_path', '')} (lines {f.get('start_line', 0)}-{f.get('end_line', 0)}): {f.get('content', '')[:200]}"
+                    for f in context["files"][:5]
                 ))
             if context.get("symbols"):
-                ctx_parts.append("Relevant symbols:\n" + "\n".join(
-                    f"- {s['qualified_name']} ({s['kind']}): {s.get('signature', '')}"
-                    for s in context["symbols"][:5]
+                ctx_parts.append("Relevant symbols (with locations):\n" + "\n".join(
+                    f"- {s['name']} ({s['kind']}) at {s.get('file_path', '')}:{s.get('start_line', 0)}-{s.get('end_line', 0)}: {s.get('signature', '')}"
+                    for s in context["symbols"][:10]
                 ))
             if context.get("memory"):
                 ctx_parts.append("Project memory:\n" + "\n".join(
@@ -627,6 +647,16 @@ class AssistantService:
             
             if ctx_parts:
                 base += "\n\nContext:\n" + "\n\n".join(ctx_parts)
+        
+        # Instructions for accurate, citable answers
+        base += (
+            "\n\nAnswer guidelines:\n"
+            "- Cite the repository file paths and relevant line ranges for any claim you make about the codebase.\n"
+            "- Use format: `path/to/file.py:42` or `path/to/file.py:42-56` to reference specific code locations.\n"
+            "- Distinguish between facts that are grounded in the retrieved context (indexed code, symbols, chunks, memory) and assumptions, which you should state explicitly as assumptions if they are not supported by the context.\n"
+            "- Only assert behavior that is visible in the provided context; do not invent code that is not present.\n"
+            "- If the question cannot be answered from the context, say so explicitly."
+        )
         
         return base
     

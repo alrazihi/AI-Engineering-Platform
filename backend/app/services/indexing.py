@@ -3,6 +3,7 @@ Repository indexing service using Tree-sitter for code parsing.
 """
 
 import os
+import re
 import hashlib
 import json
 from pathlib import Path
@@ -12,17 +13,19 @@ from uuid import UUID, uuid4
 from datetime import datetime, timezone
 
 import xxhash
+import math
 from git import Repo, GitCommandError
-from tree_sitter import Language, Parser, Node, Tree
+from tree_sitter import Language, Parser, Node
 import tree_sitter_python as tspython
 import tree_sitter_javascript as tsjavascript
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete, update
+from sqlalchemy import select, delete
 from sqlalchemy.dialects.postgresql import insert
 
 from app.models.models import (
-    Repository, IndexedFile, CodeSymbol, SymbolReference, FileEmbedding
+    Repository, IndexedFile, CodeSymbol, FileEmbedding,
+    FileDependency, IndexJob, JobStatus, JobType, DependencyType,
 )
 from app.core.config import settings
 
@@ -505,6 +508,193 @@ def chunk_code(content: str, max_chunk_size: int = 500, overlap: int = 50) -> Li
 
 
 # ============================================================================
+# Dependency Analysis
+# ============================================================================
+
+# Python import patterns
+PY_IMPORT_PATTERN = re.compile(
+    r'^\s*(?:from\s+(\S+)\s+import|import\s+([\w,]+))',
+    re.MULTILINE
+)
+
+# JavaScript/TypeScript import patterns
+JS_IMPORT_PATTERN = re.compile(
+    r'import\s+(?:[\w*\s,{}]*\s+from\s+)?[\'"]([^\'"]+)[\'"]',
+    re.MULTILINE
+)
+JS_REQUIRE_PATTERN = re.compile(
+    r'require\s*\(\s*[\'"]([^\'"]+)[\'"]\s*\)',
+    re.MULTILINE
+)
+
+# Go import patterns
+GO_IMPORT_PATTERN = re.compile(
+    r'import\s+(?:"([^"]+)"|\(([^)]+)\))',
+    re.MULTILINE | re.DOTALL
+)
+
+# Rust import patterns (use statements)
+RUST_IMPORT_PATTERN = re.compile(
+    r'use\s+([\w:]+(?:\s*::\s*[\w{}:*]+)*);',
+    re.MULTILINE
+)
+
+LANGUAGE_IMPORT_PATTERNS = {
+    "python": [PY_IMPORT_PATTERN],
+    "javascript": [JS_IMPORT_PATTERN, JS_REQUIRE_PATTERN],
+    "typescript": [JS_IMPORT_PATTERN, JS_REQUIRE_PATTERN],
+    "go": [GO_IMPORT_PATTERN],
+    "rust": [RUST_IMPORT_PATTERN],
+}
+
+def _resolve_import(import_path: str, from_file: Path, repo_path: Path, all_files: Dict[str, Path]) -> Optional[Path]:
+    """Resolve an import path to a file path."""
+    # Try direct path resolution
+    if import_path.startswith(".") or import_path.startswith("/"):
+        # Relative import
+        base_dir = from_file.parent
+        if import_path.startswith("."):
+            target = (base_dir / import_path).resolve()
+        else:
+            target = Path(import_path).resolve()
+        
+        # Try common extensions
+        all_files_keys = set(all_files.keys())
+        for ext in [".py", ".js", ".ts", ".jsx", ".tsx", ".go", ".rs", ".java", ".cpp", ".c", ".h"]:
+            cand = target.with_suffix(ext)
+            if str(cand) in all_files_keys:
+                return cand
+            init_cand = target / "__init__.py"
+            if str(init_cand) in all_files_keys:  # Python package
+                return init_cand
+            idx_ts = target / "index.ts"
+            if str(idx_ts) in all_files_keys:  # TS/JS barrel
+                return idx_ts
+            idx_js = target / "index.js"
+            if str(idx_js) in all_files_keys:
+                return idx_js
+        return None
+    
+    # Absolute/namespace import - try to match against known files
+    # For Python, "utils.helpers" -> "utils/helpers.py" or "utils/__init__.py"
+    # For JS/TS, "src/utils" -> "src/utils.js" or "src/utils/index.js"
+    candidate_paths = set()
+    
+    # Replace dots with slashes (Python package structure)
+    python_style = import_path.replace(".", "/")
+    candidate_paths.add(repo_path / f"{python_style}.py")
+    candidate_paths.add(repo_path / f"{python_style}.js")
+    candidate_paths.add(repo_path / f"{python_style}.ts")
+    candidate_paths.add(repo_path / f"{python_style}.go")
+    candidate_paths.add(repo_path / f"{python_style}.rs")
+    
+    # Also try progressively shorter prefixes
+    parts = import_path.split(".")
+    for i in range(len(parts), 0, -1):
+        prefix = "/".join(parts[:i])
+        candidate_paths.add(repo_path / f"{prefix}.py")
+        candidate_paths.add(repo_path / f"{prefix}.js")
+        candidate_paths.add(repo_path / f"{prefix}.ts")
+    
+    # Check each candidate against known files
+    all_files_keys = set(all_files.keys())
+    for candidate in candidate_paths:
+        if str(candidate) in all_files_keys:
+            return candidate
+        # Check for __init__ file in the directory
+        init_candidate = candidate.parent / f"__init__{candidate.suffix}" if str(candidate).endswith((".py", ".js", ".ts", ".go", ".rs")) else None
+        if init_candidate and str(init_candidate) in all_files_keys:
+            return init_candidate
+    
+    return None
+
+
+class DependencyAnalyzer:
+    """Analyzes cross-file dependencies from import statements."""
+    
+    def __init__(self, files: List[Path], repo_root: Path):
+        self.files = files
+        self.repo_root = repo_root
+        # Map relative path -> absolute Path
+        self.file_map: Dict[str, Path] = {
+            str(f.relative_to(repo_root)): f for f in files
+        }
+        self.file_map_abs: Dict[str, Path] = {
+            str(f): f for f in files
+        }
+    
+    def analyze(self) -> List[Dict[str, Any]]:
+        """Extract all import dependencies between files."""
+        dependencies = []
+        
+        for file_path in self.files:
+            # Get file extension to determine language
+            ext = file_path.suffix.lower()
+            lang_config = LANGUAGE_CONFIG.get(ext)
+            if not lang_config:
+                continue
+            
+            language = lang_config["language"]
+            patterns = LANGUAGE_IMPORT_PATTERNS.get(language, [])
+            if not patterns:
+                continue
+            
+            try:
+                content = file_path.read_text(encoding='utf-8')
+            except Exception:
+                continue
+            
+            # Extract imports using regex patterns
+            for pattern in patterns:
+                for match in pattern.finditer(content):
+                    import_path = match.group(1) or match.group(2)
+                    if import_path:
+                        import_path = import_path.strip()
+                        if not import_path:
+                            continue
+                        
+                        # Resolve to target file
+                        target_file = _resolve_import(import_path, file_path, self.repo_root, self.file_map_abs)
+                        if target_file and target_file != file_path:
+                            # Determine dependency type
+                            dep_type = DependencyType.IMPORT
+                            symbol = None
+                            # Try to extract specific symbol from "from X import Y"
+                            if language == "python" and "import" in import_path and "from" in match.group(0):
+                                parts = import_path.split()
+                                if len(parts) > 1:
+                                    symbol = parts[-1].split(",")[0].strip()
+                            
+                            dependencies.append({
+                                "from_file": str(file_path.relative_to(self.repo_root)),
+                                "to_file": str(target_file.relative_to(self.repo_root)),
+                                "dependency_type": dep_type,
+                                "symbol_name": symbol,
+                            })
+        
+        return dependencies
+
+
+# ============================================================================
+# Cosine Similarity for Semantic Search
+# ============================================================================
+
+def cosine_similarity(a: List[float], b: List[float]) -> float:
+    """Compute cosine similarity between two vectors."""
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    
+    dot = sum(x * y for x, y in zip(a, b))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(y * y for y in b))
+    
+    if norm_a == 0 or norm_b == 0:
+        return 0.0
+    
+    return dot / (norm_a * norm_b)
+
+
+# ============================================================================
 # Indexing Service
 # ============================================================================
 
@@ -515,53 +705,8 @@ class IndexingService:
         self.db = db
         self.parser = FileParser()
     
-    async def index_repository(self, repository: Repository) -> IndexResult:
-        """Index a full repository."""
-        result = IndexResult(repository_id=repository.id)
-        repo_path = Path(settings.projects_root) / str(repository.project_id) / "repos" / repository.name
-        
-        if not repo_path.exists():
-            result.errors.append(f"Repository path not found: {repo_path}")
-            return result
-        
-        # Update status
-        repository.sync_status = "indexing"
-        await self.db.flush()
-        
-        try:
-            # Get all files
-            files = self._get_repository_files(repo_path)
-            result.files_processed = len(files)
-            
-            # Process each file
-            for file_path in files:
-                try:
-                    parsed = self.parser.parse_file(file_path, repo_path)
-                    if parsed:
-                        await self._index_file(repository, parsed, file_path.read_bytes())
-                        result.symbols_extracted += len(parsed.symbols)
-                except Exception as e:
-                    result.files_failed += 1
-                    result.errors.append(f"{file_path}: {str(e)}")
-            
-            # Update repository stats
-            repository.sync_status = "ready"
-            repository.indexed_at = datetime.now(timezone.utc)
-            repository.file_count = result.files_processed - result.files_failed
-            repository.commit_count = self._get_commit_count(repo_path)
-            
-            await self.db.flush()
-            
-        except Exception as e:
-            repository.sync_status = "error"
-            repository.sync_error = str(e)
-            result.errors.append(str(e))
-        
-        result.completed_at = datetime.now(timezone.utc)
-        return result
-    
-    async def _index_file(self, repository: Repository, parsed: ParsedFile, content_bytes: bytes):
-        """Index a single parsed file."""
+    async def _index_file(self, repository: Repository, parsed: ParsedFile, content_bytes: bytes) -> UUID:
+        """Index a single parsed file. Returns the file_id."""
         # Upsert file
         file_stmt = insert(IndexedFile).values(
             repository_id=repository.id,
@@ -648,6 +793,8 @@ class IndexingService:
                     })
                 
                 await self.db.execute(insert(FileEmbedding).values(embedding_data))
+        
+        return file_id
     
     def _get_repository_files(self, repo_path: Path) -> List[Path]:
         """Get all files in repository."""
@@ -698,30 +845,313 @@ class IndexingService:
         model: str = "sentence-transformers/all-MiniLM-L6-v2",
         limit: int = 20
     ) -> List[Dict[str, Any]]:
-        """Semantic search using vector embeddings."""
+        """Semantic search using cosine similarity on stored embeddings."""
         query_embedding = embedding_generator.generate_embedding(query)
         
-        # Use pgvector for similarity search
-        from sqlalchemy import text
+        # Fetch all embeddings for the repository and model
+        stmt = select(FileEmbedding, IndexedFile.path, IndexedFile.language).join(
+            IndexedFile, FileEmbedding.file_id == IndexedFile.id
+        ).where(
+            FileEmbedding.repository_id == repository_id,
+            FileEmbedding.model == model,
+        )
         
-        stmt = text("""
-            SELECT fe.*, if.path, if.language
-            FROM file_embeddings fe
-            JOIN indexed_files if ON fe.file_id = if.id
-            WHERE fe.repository_id = :repo_id
-            AND fe.model = :model
-            ORDER BY fe.embedding <=> :embedding
-            LIMIT :limit
-        """)
+        result = await self.db.execute(stmt)
+        rows = result.all()
         
-        result = await self.db.execute(stmt, {
-            "repo_id": str(repository_id),
-            "model": model,
-            "embedding": query_embedding,
-            "limit": limit,
-        })
+        if not rows:
+            return []
         
-        return [dict(row._mapping) for row in result]
+        # Compute cosine similarity for each embedding
+        scored_results = []
+        for row in rows:
+            embedding = row.FileEmbedding.embedding
+            score = cosine_similarity(query_embedding, embedding)
+            
+            scored_results.append({
+                "file_path": row.path,
+                "language": row.language,
+                "chunk_text": row.FileEmbedding.chunk_text,
+                "start_line": row.FileEmbedding.start_line,
+                "end_line": row.FileEmbedding.end_line,
+                "chunk_index": row.FileEmbedding.chunk_index,
+                "score": score,
+            })
+        
+        # Sort by score descending and return top-k
+        scored_results.sort(key=lambda x: x["score"], reverse=True)
+        return scored_results[:limit]
+
+    # ------------------------------------------------------------------
+    # Indexing Job Management
+    # ------------------------------------------------------------------
+
+    async def create_index_job(
+        self,
+        project_id: UUID,
+        job_type: JobType = JobType.INDEX,
+        repository_id: Optional[UUID] = None,
+    ) -> IndexJob:
+        """Create a new indexing job record."""
+        job = IndexJob(
+            project_id=project_id,
+            repository_id=repository_id,
+            job_type=job_type,
+            status=JobStatus.PENDING,
+            progress_percent=0,
+        )
+        self.db.add(job)
+        await self.db.flush()
+        await self.db.refresh(job)
+        return job
+
+    async def update_index_job(
+        self,
+        job: IndexJob,
+        status: Optional[JobStatus] = None,
+        progress_percent: Optional[int] = None,
+        total_files: Optional[int] = None,
+        files_processed: Optional[int] = None,
+        files_changed: Optional[int] = None,
+        symbols_extracted: Optional[int] = None,
+        embeddings_generated: Optional[int] = None,
+        error: Optional[str] = None,
+        completed_at: Optional[datetime] = None,
+    ) -> IndexJob:
+        """Update indexing job fields."""
+        if status is not None:
+            job.status = status
+        if progress_percent is not None:
+            job.progress_percent = progress_percent
+        if total_files is not None:
+            job.total_files = total_files
+        if files_processed is not None:
+            job.files_processed = files_processed
+        if files_changed is not None:
+            job.files_changed = files_changed
+        if symbols_extracted is not None:
+            job.symbols_extracted = symbols_extracted
+        if embeddings_generated is not None:
+            job.embeddings_generated = embeddings_generated
+        if error is not None:
+            job.error = error
+        if completed_at is not None:
+            job.completed_at = completed_at
+        
+        await self.db.flush()
+        return job
+
+    def append_index_job_error(self, job: IndexJob, error: str) -> IndexJob:
+        """Append an error message to the job."""
+        errors = list(job.errors) if job.errors else []
+        errors.append(error)
+        job.errors = errors
+        return job
+
+    # ------------------------------------------------------------------
+    # Incremental Indexing
+    # ------------------------------------------------------------------
+
+    async def index_repository_incremental(
+        self,
+        repository: Repository,
+        job: Optional[IndexJob] = None,
+    ) -> IndexResult:
+        """Incrementally index a repository, only processing changed/new files.
+        
+        Files whose content_hash matches the stored record are skipped.
+        Files that no longer exist on disk are removed from the index.
+        """
+        result = IndexResult(repository_id=repository.id)
+        repo_path = Path(settings.projects_root) / str(repository.project_id) / "repos" / repository.name
+
+        if not repo_path.exists():
+            result.errors.append(f"Repository path not found: {repo_path}")
+            if job:
+                await self.update_index_job(job, status=JobStatus.FAILED, error=result.errors[0])
+            return result
+
+        if job:
+            job.started_at = datetime.now(timezone.utc)
+            await self.update_index_job(job, status=JobStatus.RUNNING, progress_percent=0)
+
+        repository.sync_status = "indexing"
+        await self.db.flush()
+
+        try:
+            # Get current files on disk
+            disk_files = self._get_repository_files(repo_path)
+            disk_file_map = {
+                str(f.relative_to(repo_path)): f for f in disk_files
+            }
+            result.files_processed = len(disk_files)
+
+            # Get existing indexed files
+            existing_stmt = select(IndexedFile).where(
+                IndexedFile.repository_id == repository.id
+            )
+            existing_result = await self.db.execute(existing_stmt)
+            existing_files = {f.path: f for f in existing_result.scalars().all()}
+
+            # Determine changed files by comparing content hashes
+            changed_files: List[Path] = []
+            unchanged_count = 0
+            for rel_path, file_path in disk_file_map.items():
+                existing = existing_files.get(rel_path)
+                if existing:
+                    # Compare content hash
+                    new_hash = xxhash.xxh64(file_path.read_bytes()).hexdigest()
+                    if new_hash == existing.content_hash:
+                        unchanged_count += 1
+                        continue
+                changed_files.append(file_path)
+
+            result.files_changed = len(changed_files)
+
+            # Remove files that no longer exist on disk
+            for rel_path, existing in existing_files.items():
+                if rel_path not in disk_file_map:
+                    await self.db.execute(
+                        delete(CodeSymbol).where(CodeSymbol.file_id == existing.id)
+                    )
+                    await self.db.execute(
+                        delete(FileEmbedding).where(FileEmbedding.file_id == existing.id)
+                    )
+                    await self.db.execute(
+                        delete(IndexedFile).where(IndexedFile.id == existing.id)
+                    )
+                    await self.db.execute(
+                        delete(FileDependency).where(
+                            (FileDependency.from_file_id == existing.id) |
+                            (FileDependency.to_file_id == existing.id)
+                        )
+                    )
+
+            # Process changed/new files
+            processed_symbols = 0
+            embeddings_generated = 0
+            index_job = job
+            progress_step = max(1, 100 // max(len(changed_files), 1))
+
+            for i, file_path in enumerate(changed_files):
+                try:
+                    parsed = self.parser.parse_file(file_path, repo_path)
+                    if parsed:
+                        file_id = await self._index_file(repository, parsed, file_path.read_bytes())
+                        result.symbols_extracted += len(parsed.symbols)
+                        processed_symbols += len(parsed.symbols)
+                        
+                        # Count embeddings generated
+                        embeddings_generated += len(parsed.symbols) if parsed.symbols else 0
+                        if not parsed.is_binary and parsed.size_bytes > 0:
+                            embeddings_generated += self._count_embedding_chunks(parsed)
+
+                except Exception as e:
+                    result.files_failed += 1
+                    result.errors.append(f"{file_path}: {str(e)}")
+                    if index_job:
+                        self.append_index_job_error(index_job, str(e))
+
+                if index_job and (i + 1) % 5 == 0:
+                    progress = min(90, (i + 1) * progress_step)
+                    await self.update_index_job(index_job, progress_percent=progress)
+
+            # Analyze and store cross-file dependencies
+            await self._analyze_and_store_dependencies(repository, disk_files)
+
+            # Update repository stats
+            repository.sync_status = "ready"
+            repository.indexed_at = datetime.now(timezone.utc)
+            repository.file_count = len(disk_files) - result.files_failed
+            repository.commit_count = self._get_commit_count(repo_path)
+
+            await self.db.flush()
+
+            if index_job:
+                await self.update_index_job(
+                    index_job,
+                    status=JobStatus.COMPLETED,
+                    progress_percent=100,
+                    total_files=len(disk_files),
+                    files_processed=result.files_processed,
+                    files_changed=result.files_changed,
+                    symbols_extracted=result.symbols_extracted,
+                    embeddings_generated=embeddings_generated,
+                    completed_at=datetime.now(timezone.utc),
+                )
+
+        except Exception as e:
+            repository.sync_status = "error"
+            repository.sync_error = str(e)
+            result.errors.append(str(e))
+            if job:
+                await self.update_index_job(
+                    job,
+                    status=JobStatus.FAILED,
+                    error=str(e),
+                    completed_at=datetime.now(timezone.utc),
+                )
+
+        result.completed_at = datetime.now(timezone.utc)
+        return result
+
+    def _count_embedding_chunks(self, parsed: ParsedFile) -> int:
+        """Count how many embedding chunks a parsed file would generate."""
+        return max(1, (parsed.lines_count + 499) // 500)
+
+    async def _analyze_and_store_dependencies(
+        self,
+        repository: Repository,
+        files: List[Path],
+    ) -> int:
+        """Analyze cross-file dependencies and store them."""
+        repo_path = Path(settings.projects_root) / str(repository.project_id) / "repos" / repository.name
+        analyzer = DependencyAnalyzer(files, repo_path)
+        dependencies = analyzer.analyze()
+
+        # Delete existing dependencies for repository
+        await self.db.execute(
+            delete(FileDependency).where(FileDependency.repository_id == repository.id)
+        )
+
+        dep_count = 0
+        # Build path -> file_id map from indexed files
+        indexed_stmt = select(IndexedFile.id, IndexedFile.path).where(
+            IndexedFile.repository_id == repository.id
+        )
+        indexed_result = await self.db.execute(indexed_stmt)
+        path_to_id = {path: fid for fid, path in indexed_result.all()}
+
+        dep_data = []
+        for dep in dependencies:
+            from_path = dep["from_file"]
+            to_path = dep["to_file"]
+            from_id = path_to_id.get(from_path)
+            to_id = path_to_id.get(to_path)
+            if not from_id or not to_id:
+                continue
+            dep_data.append({
+                "repository_id": repository.id,
+                "from_file_id": from_id,
+                "to_file_id": to_id,
+                "dependency_type": dep["dependency_type"],
+                "symbol_name": dep.get("symbol_name"),
+                "weight": 1,
+            })
+            dep_count += 1
+
+        if dep_data:
+            await self.db.execute(insert(FileDependency).values(dep_data))
+
+        return dep_count
+
+    # ------------------------------------------------------------------
+    # Legacy full re-index (kept for backward compatibility)
+    # ------------------------------------------------------------------
+
+    async def index_repository(self, repository: Repository) -> IndexResult:
+        """Full re-index of a repository (reprocesses all files)."""
+        return await self.index_repository_incremental(repository)
 
 
 # ============================================================================

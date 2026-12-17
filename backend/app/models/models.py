@@ -513,6 +513,12 @@ class Project(UUIDMixin, TimestampMixin, Base):
     memory_entries: Mapped[list[MemoryEntry]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
     )
+    context: Mapped[Optional[ProjectContext]] = relationship(
+        back_populates="project", uselist=False, cascade="all, delete-orphan"
+    )
+    index_jobs: Mapped[list[IndexJob]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
     review_requests: Mapped[list[ReviewRequest]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
     )
@@ -606,6 +612,9 @@ class Repository(UUIDMixin, TimestampMixin, Base):
     file_embeddings: Mapped[list[FileEmbedding]] = relationship(
         back_populates="repository", cascade="all, delete-orphan"
     )
+    index_jobs: Mapped[list[IndexJob]] = relationship(
+        back_populates="repository", cascade="all, delete-orphan"
+    )
 
     __table_args__ = (
         UniqueConstraint("project_id", "provider", "external_id", name="uq_repo_external"),
@@ -643,6 +652,16 @@ class IndexedFile(UUIDMixin, TimestampMixin, Base):
     )
     embeddings: Mapped[list[FileEmbedding]] = relationship(
         back_populates="file", cascade="all, delete-orphan"
+    )
+    outgoing_dependencies: Mapped[list[FileDependency]] = relationship(
+        back_populates="from_file",
+        foreign_keys="[FileDependency.from_file_id]",
+        cascade="all, delete-orphan",
+    )
+    incoming_dependencies: Mapped[list[FileDependency]] = relationship(
+        back_populates="to_file",
+        foreign_keys="[FileDependency.to_file_id]",
+        cascade="all, delete-orphan",
     )
 
     __table_args__ = (
@@ -1427,4 +1446,167 @@ class TerminalCommand(UUIDMixin, TimestampMixin, Base):
 
     __table_args__ = (
         Index("ix_terminal_commands_session_time", "session_id", "started_at"),
+    )
+
+
+# ============================================================================
+# Indexing Job Models
+# ============================================================================
+
+class JobType(str, enum.Enum):
+    """Types of indexing jobs."""
+    INDEX = "index"
+    SYNC = "sync"
+
+
+class JobStatus(str, enum.Enum):
+    """Indexing job status."""
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class IndexJob(UUIDMixin, TimestampMixin, Base):
+    """Async indexing job tracking."""
+
+    __tablename__ = "index_jobs"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    repository_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("repositories.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    job_type: Mapped[JobType] = mapped_column(
+        Enum(JobType, native_enum=False),
+        default=JobType.INDEX,
+        nullable=False,
+    )
+    status: Mapped[JobStatus] = mapped_column(
+        Enum(JobStatus, native_enum=False),
+        default=JobStatus.PENDING,
+        nullable=False,
+        index=True,
+    )
+    progress_percent: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_files: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    files_processed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    files_changed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    symbols_extracted: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    embeddings_generated: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    errors: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    project: Mapped[Project] = relationship(back_populates="index_jobs")
+    repository: Mapped[Optional[Repository]] = relationship(back_populates="index_jobs")
+
+    __table_args__ = (
+        Index("ix_index_jobs_project_status", "project_id", "status"),
+        Index("ix_index_jobs_repo_status", "repository_id", "status"),
+    )
+
+
+# ============================================================================
+# Project Context Models
+# ============================================================================
+
+class ProjectContext(UUIDMixin, TimestampMixin, Base):
+    """Persistent AI context configuration for a project."""
+
+    __tablename__ = "project_contexts"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+        unique=True,
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False, default="default")
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    system_prompt: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    selected_model: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    provider_type: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    include_symbols: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    include_memory: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    max_context_files: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+    max_context_symbols: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
+    auto_index_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    context_settings: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    project: Mapped[Project] = relationship(back_populates="context", uselist=False)
+
+    __table_args__ = (
+        Index("ix_project_contexts_project", "project_id"),
+    )
+
+
+# ============================================================================
+# File Dependency Models
+# ============================================================================
+
+class DependencyType(str, enum.Enum):
+    """Types of file dependencies."""
+    IMPORT = "import"
+    CALL = "call"
+    INHERIT = "inherit"
+    REFERENCE = "reference"
+
+
+class FileDependency(UUIDMixin, TimestampMixin, Base):
+    """Dependency edge between two indexed files."""
+
+    __tablename__ = "file_dependencies"
+
+    repository_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("repositories.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    from_file_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("indexed_files.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    to_file_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("indexed_files.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    dependency_type: Mapped[DependencyType] = mapped_column(
+        Enum(DependencyType, native_enum=False),
+        nullable=False,
+    )
+    symbol_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    weight: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+
+    repository: Mapped[Repository] = relationship()
+    from_file: Mapped[IndexedFile] = relationship(
+        back_populates="outgoing_dependencies", foreign_keys=[from_file_id]
+    )
+    to_file: Mapped[IndexedFile] = relationship(
+        back_populates="incoming_dependencies", foreign_keys=[to_file_id]
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "repository_id", "from_file_id", "to_file_id", "dependency_type", "symbol_name",
+            name="uq_file_dependency",
+        ),
+        Index("ix_file_dependencies_from", "repository_id", "from_file_id"),
+        Index("ix_file_dependencies_to", "repository_id", "to_file_id"),
     )
