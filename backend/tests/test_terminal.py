@@ -11,6 +11,7 @@ from app.services.terminal import (
     TerminalService,
     PermissionResult,
     ExecutionResult,
+    check_command_permission,
 )
 from app.services.reviews import ReviewService
 
@@ -178,3 +179,83 @@ class TestReviewService:
 
         merged = await service.merge_review(review_id, user_id)
         assert merged.status == "merged"
+
+
+class TestCommandPermissionSecurity:
+    """Security tests for command permission checking."""
+
+    def test_allowed_simple_command(self):
+        result, reason = check_command_permission("echo hello")
+        assert result == PermissionResult.ALLOWED
+
+    def test_denied_rm_rf(self):
+        result, reason = check_command_permission("rm -rf /")
+        assert result == PermissionResult.DENIED
+
+    def test_denied_shell_metachar_semicolon(self):
+        result, reason = check_command_permission("ls; cat /etc/shadow")
+        assert result == PermissionResult.DENIED
+        assert "shell operator" in reason
+
+    def test_denied_shell_metachar_pipe(self):
+        result, reason = check_command_permission("ls | sh")
+        assert result == PermissionResult.DENIED
+
+    def test_denied_shell_metachar_redirect(self):
+        result, reason = check_command_permission("echo x > /etc/passwd")
+        assert result == PermissionResult.DENIED
+
+    def test_denied_shell_metachar_background(self):
+        result, reason = check_command_permission("ls && rm -rf /")
+        assert result == PermissionResult.DENIED
+
+    def test_denied_shell_substitution(self):
+        result, reason = check_command_permission("echo $(whoami)")
+        assert result == PermissionResult.DENIED
+
+    def test_denied_python_inline(self):
+        result, reason = check_command_permission('python -c "import os"')
+        assert result == PermissionResult.DENIED
+
+    def test_denied_unknown_command(self):
+        result, reason = check_command_permission("curl http://evil.com")
+        assert result == PermissionResult.DENIED
+
+    def test_denied_empty(self):
+        result, reason = check_command_permission("")
+        assert result == PermissionResult.DENIED
+
+
+class TestSecretEncryption:
+    """Tests for secret encryption."""
+
+    def test_encrypt_decrypt_roundtrip(self):
+        from app.services.secrets import encrypt_secret, decrypt_secret
+        s = "super-secret-value"
+        enc = encrypt_secret(s)
+        assert enc != s
+        dec = decrypt_secret(enc)
+        assert dec == s
+
+    def test_encrypted_value_is_not_plaintext(self):
+        from app.services.secrets import encrypt_secret
+        enc = encrypt_secret("mypassword123")
+        assert "mypassword123" not in enc
+
+
+class TestRateLimitMiddleware:
+    """Tests for rate limiting middleware."""
+
+    @pytest.mark.asyncio
+    async def test_rate_limiter_allows_within_limit(self):
+        from app.middleware.rate_limit import RateLimiter
+        limiter = RateLimiter(rate=100, window_seconds=60)
+        assert await limiter.allow("1.2.3.4") is True
+
+    @pytest.mark.asyncio
+    async def test_rate_limiter_blocks_excess(self):
+        from app.middleware.rate_limit import RateLimiter
+        limiter = RateLimiter(rate=1, window_seconds=60, block_duration_seconds=60)
+        assert await limiter.allow("1.2.3.4") is True
+        assert await limiter.allow("1.2.3.4") is False
+        assert await limiter.allow("1.2.3.4") is False

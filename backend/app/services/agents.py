@@ -299,35 +299,55 @@ class ToolExecutor:
             raise ValueError("No repository found for project")
         return Path(settings.projects_root) / str(self.project_id) / "repos" / repo.name
 
-    async def _read_file(self, path: str) -> Dict[str, Any]:
+    async def _resolve_contained_path(self, path: str) -> Path:
+        """Resolve path and ensure it's contained within base directory."""
         base_dir = await self._base_dir()
-        file_path = base_dir / path
+        file_path = (base_dir / path).resolve()
+        try:
+            file_path.relative_to(base_dir.resolve())
+        except ValueError:
+            raise ValueError("Path traversal attempt detected")
+        return file_path
+
+    async def _read_file(self, path: str) -> Dict[str, Any]:
+        try:
+            file_path = await self._resolve_contained_path(path)
+        except ValueError as e:
+            return {"error": str(e)}
         if not file_path.exists():
             return {"error": f"File not found: {path}"}
         content = file_path.read_text(encoding="utf-8", errors="ignore")
         return {"path": str(path), "content": content}
 
     async def _write_file(self, path: str, content: str) -> Dict[str, Any]:
-        base_dir = await self._base_dir()
-        file_path = base_dir / path
+        try:
+            file_path = await self._resolve_contained_path(path)
+        except ValueError as e:
+            return {"error": str(e)}
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text(content, encoding="utf-8")
         return {"path": str(path), "success": True}
 
     async def _edit_file(self, path: str, old_string: str, new_string: str) -> Dict[str, Any]:
-        result = await self._read_file(path)
-        if "error" in result:
-            return result
-        content = result["content"]
+        try:
+            file_path = await self._resolve_contained_path(path)
+        except ValueError as e:
+            return {"error": str(e)}
+        if not file_path.exists():
+            return {"error": f"File not found: {path}"}
+        content = file_path.read_text(encoding="utf-8", errors="ignore")
         if old_string not in content:
             return {"error": "Old string not found in file"}
         new_content = content.replace(old_string, new_string, 1)
-        return await self._write_file(path, new_content)
+        file_path.write_text(new_content, encoding="utf-8")
+        return {"path": str(path), "success": True}
 
     async def _list_files(self, path: str) -> Dict[str, Any]:
-        base_dir = await self._base_dir()
-        dir_path = base_dir / path
-        if not dir_path.exists():
+        try:
+            dir_path = await self._resolve_contained_path(path)
+        except ValueError as e:
+            return {"error": str(e)}
+        if not dir_path.exists() or not dir_path.is_dir():
             return {"error": f"Directory not found: {path}"}
         files = []
         for item in sorted(dir_path.iterdir()):
@@ -350,27 +370,33 @@ class ToolExecutor:
         return {"results": results}
 
     async def _execute_command(self, command: str, timeout: int) -> Dict[str, Any]:
-        """Execute a shell command in the isolated workspace."""
+        """Execute a shell command in the isolated workspace via permissioned secure runner."""
+        from app.services.terminal import execute_command_secure
+
         base_dir = await self._base_dir()
         try:
-            result = subprocess.run(
+            result = execute_command_secure(
                 command,
-                shell=True,
-                cwd=str(base_dir),
-                capture_output=True,
-                text=True,
+                workdir=str(base_dir),
                 timeout=timeout,
+                environment=None,
             )
+            if result.exit_code == 127 and result.stdout == "" and "Command rejected" in result.stderr:
+                return {
+                    "command": command,
+                    "exit_code": result.exit_code,
+                    "stdout": "",
+                    "stderr": result.stderr,
+                    "rejected": True,
+                }
             return {
                 "command": command,
-                "exit_code": result.returncode,
+                "exit_code": result.exit_code,
                 "stdout": result.stdout,
                 "stderr": result.stderr,
+                "timed_out": result.timed_out,
+                "terminated": result.terminated,
             }
-        except subprocess.TimeoutExpired:
-            return {"error": f"Command timed out after {timeout}s", "command": command}
-        except FileNotFoundError:
-            return {"error": f"Command not found: {command.split()[0] if command.split() else command}", "command": command}
         except Exception as e:
             return {"error": str(e), "command": command}
 

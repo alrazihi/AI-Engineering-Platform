@@ -16,6 +16,7 @@ from sqlalchemy import select, update
 from app.core.config import settings
 from app.models.models import User, UserSession
 from app.schemas.auth import MFASetupResponse
+from app.services.secrets import encrypt_secret, decrypt_secret
 
 
 class TokenPayload:
@@ -258,15 +259,16 @@ class AuthService:
         secret = pyotp.random_base32()
         totp = pyotp.TOTP(secret)
         qr_code = totp.provisioning_uri(f"user_{user_id}@ai-platform.local", issuer_name="AI Engineering Platform")
-        
+
         # Generate recovery codes
         recovery_codes = [secrets.token_urlsafe(10) for _ in range(10)]
-        
-        # Store secret (encrypted in production)
+
+        # Store secret (encrypted at rest)
+        encrypted_secret = encrypt_secret(secret)
         await self.db.execute(
             update(User)
             .where(User.id == user_id)
-            .values(mfa_secret=secret)
+            .values(mfa_secret=encrypted_secret)
         )
         await self.db.flush()
 
@@ -276,8 +278,12 @@ class AuthService:
             recovery_codes=recovery_codes,
         )
 
-    def verify_mfa_code(self, secret: str, code: str) -> bool:
-        """Verify MFA code."""
+    def verify_mfa_code(self, encrypted_secret: str, code: str) -> bool:
+        """Verify MFA code against an encrypted secret."""
+        try:
+            secret = decrypt_secret(encrypted_secret)
+        except Exception:
+            return False
         totp = pyotp.TOTP(secret)
         return totp.verify(code, valid_window=1)
 
@@ -287,10 +293,10 @@ class AuthService:
         user = result.scalar_one_or_none()
         if not user or not user.mfa_secret:
             raise ValueError("MFA not set up")
-        
+
         if not self.verify_mfa_code(user.mfa_secret, code):
             raise ValueError("Invalid MFA code")
-        
+
         user.mfa_enabled = True
         await self.db.flush()
 
@@ -300,10 +306,10 @@ class AuthService:
         user = result.scalar_one_or_none()
         if not user or not user.mfa_enabled:
             raise ValueError("MFA not enabled")
-        
+
         if not self.verify_mfa_code(user.mfa_secret, code):
             raise ValueError("Invalid MFA code")
-        
+
         user.mfa_enabled = False
         user.mfa_secret = None
         await self.db.flush()

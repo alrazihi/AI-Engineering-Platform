@@ -54,6 +54,9 @@ BLOCKED_PATTERNS = [
     "chmod 777", "chmod o+w", "curl |", "wget |",
     "sh -c", "bash -c", "zsh -c", "csh -c",
     "rm -", "dd if=", "cat >",
+    # inline code execution - allows arbitrary code
+    "python -c", "python3 -c", "node -e", "perl -e",
+    "ruby -e",
 ]
 
 
@@ -62,18 +65,33 @@ class PermissionResult(Enum):
     DENIED = "denied"
 
 
+# Shell control operators and substitution syntax that are never allowed.
+# These enable command chaining, piping, redirection, and code injection.
+_SHELL_OPERATORS = [";", "&&", "||", "|", ">", "<", "`", "$("]
+
+
+def _has_shell_operators(command: str) -> bool:
+    """Return True if the command contains any shell control operator or substitution."""
+    return any(op in command for op in _SHELL_OPERATORS)
+
+
 def check_command_permission(command: str) -> tuple[PermissionResult, Optional[str]]:
     """Check if a command is allowed. Returns (result, reason)."""
     cmd_stripped = command.strip()
     if not cmd_stripped:
         return PermissionResult.DENIED, "Empty command"
 
+    # Reject any command containing shell control operators or substitution syntax:
+    # ;  &&  ||  |  >  <  `  $(  - these enable injection/chaining
+    if _has_shell_operators(cmd_stripped):
+        return PermissionResult.DENIED, "Command contains shell operator or substitution"
+
     # Check blocked patterns first
     for pattern in BLOCKED_PATTERNS:
         if pattern in cmd_stripped:
             return PermissionResult.DENIED, f"Blocked pattern: {pattern}"
 
-    # Check allowed prefixes
+    # Check allowed prefixes — only the first word is validated
     first_word = cmd_stripped.split()[0] if cmd_stripped.split() else ""
     if first_word and not any(
         cmd_stripped == prefix.strip() or cmd_stripped.startswith(prefix)

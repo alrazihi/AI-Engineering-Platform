@@ -10,6 +10,9 @@ from fastapi.responses import JSONResponse
 from app.core.config import settings
 from app.db.database import db
 from app.api.v1 import api_router
+from app.middleware.rate_limit import RateLimitMiddleware
+from app.middleware.security_headers import SecurityHeadersMiddleware
+from app.middleware.audit_logging import AuditLoggingMiddleware
 
 
 @asynccontextmanager
@@ -42,6 +45,15 @@ def create_app() -> FastAPI:
         allow_methods=settings.cors_allow_methods,
         allow_headers=settings.cors_allow_headers,
     )
+
+    # Rate limiting middleware (per-IP)
+    app.add_middleware(RateLimitMiddleware)
+
+    # Security headers middleware
+    app.add_middleware(SecurityHeadersMiddleware)
+
+    # Audit logging middleware
+    app.add_middleware(AuditLoggingMiddleware)
 
     # Include API router
     app.include_router(api_router, prefix="/api/v1")
