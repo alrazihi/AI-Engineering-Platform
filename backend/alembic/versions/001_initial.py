@@ -18,40 +18,18 @@ depends_on = None
 
 
 def upgrade() -> None:
-    # Create enum types
+    # Define enum types (created automatically by table creation)
     user_role = sa.Enum('user', 'admin', 'super_admin', name='user_role')
-    user_role.create(op.get_bind(), checkfirst=True)
-
     org_role = sa.Enum('owner', 'admin', 'member', 'viewer', name='organization_role')
-    org_role.create(op.get_bind(), checkfirst=True)
-
     workspace_role = sa.Enum('owner', 'admin', 'member', 'viewer', name='workspace_role')
-    workspace_role.create(op.get_bind(), checkfirst=True)
-
     project_role = sa.Enum('owner', 'admin', 'developer', 'viewer', name='project_role')
-    project_role.create(op.get_bind(), checkfirst=True)
-
     repo_provider = sa.Enum('github', 'gitlab', 'bitbucket', 'azure_devops', 'generic', name='repository_provider')
-    repo_provider.create(op.get_bind(), checkfirst=True)
-
     repo_sync_status = sa.Enum('pending', 'cloning', 'indexing', 'ready', 'error', 'outdated', name='repository_sync_status')
-    repo_sync_status.create(op.get_bind(), checkfirst=True)
-
     agent_task_status = sa.Enum('pending', 'planning', 'running', 'waiting_approval', 'completed', 'failed', 'cancelled', name='agent_task_status')
-    agent_task_status.create(op.get_bind(), checkfirst=True)
-
     agent_step_status = sa.Enum('pending', 'running', 'waiting_approval', 'completed', 'failed', 'skipped', name='agent_step_status')
-    agent_step_status.create(op.get_bind(), checkfirst=True)
-
     tool_call_status = sa.Enum('pending', 'executing', 'completed', 'failed', 'rejected', name='tool_call_status')
-    tool_call_status.create(op.get_bind(), checkfirst=True)
-
     conversation_role = sa.Enum('system', 'user', 'assistant', 'tool', name='conversation_role')
-    conversation_role.create(op.get_bind(), checkfirst=True)
-
     provider_type = sa.Enum('openai', 'anthropic', 'google', 'cohere', 'mistral', 'local', 'custom', name='provider_type')
-    provider_type.create(op.get_bind(), checkfirst=True)
-
     audit_action = sa.Enum(
         'login', 'logout', 'register', 'password_reset', 'mfa_enabled', 'mfa_disabled',
         'org_create', 'org_update', 'org_delete', 'org_member_invite', 'org_member_remove', 'org_member_role_change',
@@ -64,7 +42,6 @@ def upgrade() -> None:
         'settings_change',
         name='audit_action'
     )
-    audit_action.create(op.get_bind(), checkfirst=True)
 
     # Users table
     op.create_table(

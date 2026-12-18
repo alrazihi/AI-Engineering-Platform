@@ -10,12 +10,12 @@ from uuid import UUID
 from app.db.database import get_db_session
 from app.api.deps import get_current_user
 from app.models.models import User, Workspace, WorkspaceMember, OrganizationMember, Organization
-from app.schemas.auth import Workspace, WorkspaceCreate, WorkspaceUpdate, WorkspaceMember
+from app.schemas.auth import Workspace as WorkspaceSchema, WorkspaceCreate, WorkspaceUpdate, WorkspaceMember as WorkspaceMemberSchema
 
 router = APIRouter()
 
 
-@router.get("", response_model=list[Workspace])
+@router.get("", response_model=list[WorkspaceSchema])
 async def list_workspaces(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
@@ -30,7 +30,7 @@ async def list_workspaces(
     return list(result.scalars().all())
 
 
-@router.post("", response_model=Workspace, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=WorkspaceSchema, status_code=status.HTTP_201_CREATED)
 async def create_workspace(
     request: WorkspaceCreate,
     current_user: User = Depends(get_current_user),
@@ -66,11 +66,20 @@ async def create_workspace(
     )
     db.add(workspace)
     await db.flush()
+
+    # Add creator as owner
+    member = WorkspaceMember(
+        workspace_id=workspace.id,
+        user_id=current_user.id,
+        role="owner",
+    )
+    db.add(member)
+    await db.flush()
     await db.refresh(workspace)
     return workspace
 
 
-@router.get("/{workspace_id}", response_model=Workspace)
+@router.get("/{workspace_id}", response_model=WorkspaceSchema)
 async def get_workspace(
     workspace_id: UUID,
     current_user: User = Depends(get_current_user),
@@ -90,7 +99,7 @@ async def get_workspace(
     return workspace
 
 
-@router.patch("/{workspace_id}", response_model=Workspace)
+@router.patch("/{workspace_id}", response_model=WorkspaceSchema)
 async def update_workspace(
     workspace_id: UUID,
     request: WorkspaceUpdate,
@@ -138,7 +147,7 @@ async def delete_workspace(
     await db.flush()
 
 
-@router.get("/{workspace_id}/members", response_model=list[WorkspaceMember])
+@router.get("/{workspace_id}/members", response_model=list[WorkspaceMemberSchema])
 async def list_workspace_members(
     workspace_id: UUID,
     current_user: User = Depends(get_current_user),
@@ -154,7 +163,7 @@ async def list_workspace_members(
     return list(result.scalars().all())
 
 
-@router.post("/{workspace_id}/members", response_model=WorkspaceMember, status_code=status.HTTP_201_CREATED)
+@router.post("/{workspace_id}/members", response_model=WorkspaceMemberSchema, status_code=status.HTTP_201_CREATED)
 async def add_workspace_member(
     workspace_id: UUID,
     request: dict,
@@ -195,7 +204,7 @@ async def add_workspace_member(
     return member
 
 
-@router.patch("/{workspace_id}/members/{user_id}", response_model=WorkspaceMember)
+@router.patch("/{workspace_id}/members/{user_id}", response_model=WorkspaceMemberSchema)
 async def update_workspace_member(
     workspace_id: UUID,
     user_id: UUID,
@@ -263,7 +272,7 @@ async def get_workspace_member(
     user_id: UUID,
     current_user: User,
     db: AsyncSession,
-) -> WorkspaceMember:
+) -> WorkspaceMemberSchema:
     from sqlalchemy import select
     result = await db.execute(
         select(WorkspaceMember)

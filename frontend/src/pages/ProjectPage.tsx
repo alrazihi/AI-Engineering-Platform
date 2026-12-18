@@ -211,6 +211,60 @@ export function ProjectPage() {
     console.log('New folder')
   }
 
+  const handleCreateFile = async (parentPath: string) => {
+    const name = window.prompt('File name:', '')
+    if (!name) return
+    const path = parentPath === '/' ? name : `${parentPath.replace(/\/$/, '')}/${name}`
+    try {
+      await api.createFile(projectId!, path, '')
+      // Refresh file tree
+      const currentQuery = projectId
+      window.dispatchEvent(new CustomEvent('fileTreeRefresh', { detail: { projectId: currentQuery } }))
+      handleFileClick(path)
+    } catch (error) {
+      console.error('Failed to create file:', error)
+    }
+  }
+
+  const handleCreateFolder = async (parentPath: string) => {
+    const name = window.prompt('Folder name:', '')
+    if (!name) return
+    const path = parentPath === '/' ? name : `${parentPath.replace(/\/$/, '')}/${name}`
+    try {
+      await api.createFolder(projectId!, path)
+      window.dispatchEvent(new CustomEvent('fileTreeRefresh', { detail: { projectId } }))
+    } catch (error) {
+      console.error('Failed to create folder:', error)
+    }
+  }
+
+  const handleRename = async (oldPath: string) => {
+    const newName = window.prompt('New name:', oldPath.split('/').pop() || oldPath)
+    if (!newName) return
+    const newPath = oldPath.substring(0, oldPath.lastIndexOf('/') + 1) + newName
+    try {
+      await api.renameFile(projectId!, oldPath, newPath)
+      window.dispatchEvent(new CustomEvent('fileTreeRefresh', { detail: { projectId } }))
+      // Update active tab path if the renamed file is open
+      setOpenTabs(prev => prev.map(t => t.path === oldPath ? { ...t, path: newPath, name: newName } : t))
+      if (selectedFilePath === oldPath) setSelectedFilePath(newPath)
+    } catch (error) {
+      console.error('Failed to rename file:', error)
+    }
+  }
+
+  const handleDelete = async (path: string) => {
+    if (!window.confirm(`Delete ${path}?`)) return
+    try {
+      await api.deleteFile(projectId!, path)
+      window.dispatchEvent(new CustomEvent('fileTreeRefresh', { detail: { projectId } }))
+      if (selectedFilePath === path) setSelectedFilePath(null)
+      setOpenTabs(prev => prev.filter(t => t.path !== path))
+    } catch (error) {
+      console.error('Failed to delete file:', error)
+    }
+  }
+
   const handleSave = () => {
     if (activeFile?.isDirty) {
       handleTabSave(activeFile.path, activeFile.content)
@@ -348,6 +402,10 @@ export function ProjectPage() {
                 onFileClick={handleFileClick}
                 onFolderToggle={handleFolderToggle}
                 expandedFolders={expandedFolders}
+                onCreateFile={handleCreateFile}
+                onCreateFolder={handleCreateFolder}
+                onRename={handleRename}
+                onDelete={handleDelete}
               />
             )}
             {activeSidebarTab === 'search' && (

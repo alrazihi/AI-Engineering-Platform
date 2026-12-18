@@ -133,6 +133,24 @@
     @apply flex items-center gap-2 w-full px-3 py-2 text-sm text-dark-textSecondary hover:bg-dark-bgTertiary hover:text-dark-text transition-colors;
   }
 
+  /* Context Menu */
+  .context-menu {
+    @apply absolute z-50 bg-dark-bgSecondary border border-dark-border rounded-lg shadow-lg py-1 min-w-[160px];
+    animation: fadeIn 100ms ease-out;
+  }
+
+  .context-menu-item {
+    @apply flex items-center gap-2 w-full px-3 py-2 text-sm text-dark-text hover:bg-dark-bgTertiary transition-colors;
+  }
+
+  .context-menu-item.destructive {
+    @apply text-red-400 hover:bg-red-500/10;
+  }
+
+  .context-menu-divider {
+    @apply border-t border-dark-border my-1;
+  }
+
   /* Tooltip */
   .tooltip {
     @apply absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2 py-1 text-xs text-white bg-dark-text rounded shadow-lg opacity-0 invisible transition-all duration-150 z-tooltip;

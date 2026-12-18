@@ -256,7 +256,7 @@ class User(UUIDMixin, TimestampMixin, Base):
     avatar_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     bio: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     role: Mapped[UserRole] = mapped_column(
-        Enum(UserRole, native_enum=False),
+        Enum(UserRole, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         default=UserRole.USER,
         nullable=False,
     )
@@ -393,7 +393,7 @@ class OrganizationMember(UUIDMixin, TimestampMixin, Base):
         index=True,
     )
     role: Mapped[OrganizationRole] = mapped_column(
-        Enum(OrganizationRole, native_enum=False),
+        Enum(OrganizationRole, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         default=OrganizationRole.MEMBER,
         nullable=False,
     )
@@ -465,7 +465,7 @@ class WorkspaceMember(UUIDMixin, TimestampMixin, Base):
         index=True,
     )
     role: Mapped[WorkspaceRole] = mapped_column(
-        Enum(WorkspaceRole, native_enum=False),
+        Enum(WorkspaceRole, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         default=WorkspaceRole.MEMBER,
         nullable=False,
     )
@@ -556,7 +556,7 @@ class ProjectMember(UUIDMixin, TimestampMixin, Base):
         index=True,
     )
     role: Mapped[ProjectRole] = mapped_column(
-        Enum(ProjectRole, native_enum=False),
+        Enum(ProjectRole, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         default=ProjectRole.DEVELOPER,
         nullable=False,
     )
@@ -585,7 +585,7 @@ class Repository(UUIDMixin, TimestampMixin, Base):
         index=True,
     )
     provider: Mapped[RepositoryProvider] = mapped_column(
-        Enum(RepositoryProvider, native_enum=False),
+        Enum(RepositoryProvider, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         nullable=False,
     )
     external_id: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -601,7 +601,7 @@ class Repository(UUIDMixin, TimestampMixin, Base):
     webhook_secret: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     webhook_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     sync_status: Mapped[RepositorySyncStatus] = mapped_column(
-        Enum(RepositorySyncStatus, native_enum=False),
+        Enum(RepositorySyncStatus, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         default=RepositorySyncStatus.PENDING,
         nullable=False,
     )
@@ -813,12 +813,12 @@ class AgentTask(UUIDMixin, TimestampMixin, Base):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     task_type: Mapped[str] = mapped_column(String(100), default="general", nullable=False)
     agent_role: Mapped[AgentRole] = mapped_column(
-        Enum(AgentRole, native_enum=False),
+        Enum(AgentRole, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         default=AgentRole.GENERAL,
         nullable=False,
     )
     status: Mapped[AgentTaskStatus] = mapped_column(
-        Enum(AgentTaskStatus, native_enum=False),
+        Enum(AgentTaskStatus, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         default=AgentTaskStatus.PENDING,
         nullable=False,
         index=True,
@@ -889,7 +889,7 @@ class AgentExecution(UUIDMixin, TimestampMixin, Base):
         nullable=True,
     )
     status: Mapped[AgentTaskStatus] = mapped_column(
-        Enum(AgentTaskStatus, native_enum=False),
+        Enum(AgentTaskStatus, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         default=AgentTaskStatus.PENDING,
         nullable=False,
     )
@@ -936,7 +936,7 @@ class AgentStep(UUIDMixin, TimestampMixin, Base):
     parameters: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     attempt: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     status: Mapped[AgentStepStatus] = mapped_column(
-        Enum(AgentStepStatus, native_enum=False),
+        Enum(AgentStepStatus, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         default=AgentStepStatus.PENDING,
         nullable=False,
     )
@@ -986,7 +986,7 @@ class AgentToolCall(UUIDMixin, TimestampMixin, Base):
     tool_name: Mapped[str] = mapped_column(String(100), nullable=False)
     parameters: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     status: Mapped[ToolCallStatus] = mapped_column(
-        Enum(ToolCallStatus, native_enum=False),
+        Enum(ToolCallStatus, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         default=ToolCallStatus.PENDING,
         nullable=False,
     )
@@ -1075,7 +1075,7 @@ class Message(UUIDMixin, TimestampMixin, Base):
         index=True,
     )
     role: Mapped[ConversationRole] = mapped_column(
-        Enum(ConversationRole, native_enum=False),
+        Enum(ConversationRole, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         nullable=False,
     )
     content: Mapped[str] = mapped_column(Text, nullable=False)
@@ -1263,7 +1263,7 @@ class ModelProvider(UUIDMixin, TimestampMixin, Base):
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     provider_type: Mapped[ProviderType] = mapped_column(
-        Enum(ProviderType, native_enum=False),
+        Enum(ProviderType, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         nullable=False,
     )
     api_base_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
@@ -1307,7 +1307,7 @@ class AuditLog(UUIDMixin, TimestampMixin, Base):
         index=True,
     )
     action: Mapped[AuditAction] = mapped_column(
-        Enum(AuditAction, native_enum=False),
+        Enum(AuditAction, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         nullable=False,
         index=True,
     )
@@ -1524,12 +1524,12 @@ class IndexJob(UUIDMixin, TimestampMixin, Base):
         index=True,
     )
     job_type: Mapped[JobType] = mapped_column(
-        Enum(JobType, native_enum=False),
+        Enum(JobType, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         default=JobType.INDEX,
         nullable=False,
     )
     status: Mapped[JobStatus] = mapped_column(
-        Enum(JobStatus, native_enum=False),
+        Enum(JobStatus, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         default=JobStatus.PENDING,
         nullable=False,
         index=True,
@@ -1626,7 +1626,7 @@ class FileDependency(UUIDMixin, TimestampMixin, Base):
         index=True,
     )
     dependency_type: Mapped[DependencyType] = mapped_column(
-        Enum(DependencyType, native_enum=False),
+        Enum(DependencyType, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         nullable=False,
     )
     symbol_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)

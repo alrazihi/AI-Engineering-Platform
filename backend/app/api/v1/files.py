@@ -251,6 +251,101 @@ async def delete_file(
     return {"message": "File deleted successfully"}
 
 
+@router.post("/rename")
+async def rename_file(
+    project_id: UUID,
+    request: dict,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Rename a file or folder."""
+    old_path = request.get("old_path")
+    new_path = request.get("new_path")
+    repository_id = request.get("repository_id")
+    
+    if not old_path or not new_path:
+        raise HTTPException(status_code=400, detail="Old path and new path are required")
+    
+    result = await db.execute(select(Project).where(Project.id == project_id))
+    project = result.scalar_one_or_none()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    repo_path = _get_repo_path(project_id, repository_id)
+    if not repo_path:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    
+    old_file_path = repo_path / old_path.lstrip("/")
+    new_file_path = repo_path / new_path.lstrip("/")
+    
+    # Security: ensure paths are within repo
+    try:
+        old_file_path.resolve().relative_to(repo_path.resolve())
+        new_file_path.resolve().relative_to(repo_path.resolve())
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    if not old_file_path.exists():
+        raise HTTPException(status_code=404, detail="Source file not found")
+    
+    if new_file_path.exists():
+        raise HTTPException(status_code=409, detail="Destination already exists")
+    
+    # Create parent directories if needed
+    new_file_path.parent.mkdir(parents=True, exist_ok=True)
+    
+    # Rename (move)
+    old_file_path.rename(new_file_path)
+    
+    return {
+        "old_path": old_path,
+        "new_path": new_path,
+        "message": "File renamed successfully",
+    }
+
+
+@router.post("/mkdir")
+async def create_folder(
+    project_id: UUID,
+    request: dict,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Create a new folder."""
+    path = request.get("path")
+    repository_id = request.get("repository_id")
+    
+    if not path:
+        raise HTTPException(status_code=400, detail="Path is required")
+    
+    result = await db.execute(select(Project).where(Project.id == project_id))
+    project = result.scalar_one_or_none()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    repo_path = _get_repo_path(project_id, repository_id)
+    if not repo_path:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    
+    folder_path = repo_path / path.lstrip("/")
+    
+    # Security: ensure path is within repo
+    try:
+        folder_path.resolve().relative_to(repo_path.resolve())
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    if folder_path.exists():
+        raise HTTPException(status_code=409, detail="Folder already exists")
+    
+    folder_path.mkdir(parents=True, exist_ok=True)
+    
+    return {
+        "path": path,
+        "message": "Folder created successfully",
+    }
+
+
 @router.get("/search")
 async def search_files(
     project_id: UUID,

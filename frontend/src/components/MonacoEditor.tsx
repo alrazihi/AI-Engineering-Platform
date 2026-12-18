@@ -2,7 +2,7 @@ import { useEffect, useRef, useCallback, useState } from 'react'
 import Editor from '@monaco-editor/react'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import { api, FileTreeItem } from '../services/api'
-import { Save, X, FileText, ChevronDown } from 'lucide-react'
+import { Save, X, FileText, ChevronDown, Plus, FolderPlus, Edit2, Trash2 } from 'lucide-react'
 import { cn } from '../utils/cn'
 
 export interface FileTab {
@@ -299,9 +299,13 @@ interface FileTreeProps {
   onFileClick: (path: string) => void
   onFolderToggle: (path: string) => void
   expandedFolders: Set<string>
+  onCreateFile?: (parentPath: string) => void
+  onCreateFolder?: (parentPath: string) => void
+  onRename?: (oldPath: string) => void
+  onDelete?: (path: string) => void
 }
 
-export function FileTree({ projectId, selectedPath, onFileClick, onFolderToggle, expandedFolders }: FileTreeProps) {
+export function FileTree({ projectId, selectedPath, onFileClick, onFolderToggle, expandedFolders, onCreateFile, onCreateFolder, onRename, onDelete }: FileTreeProps) {
   const { data, isLoading } = useQuery<FileTreeItem[]>({
     queryKey: ['fileTree', projectId],
     queryFn: async () => {
@@ -310,6 +314,49 @@ export function FileTree({ projectId, selectedPath, onFileClick, onFolderToggle,
     },
     staleTime: 30000,
   })
+
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; path: string; isDirectory: boolean } | null>(null)
+
+  const handleContextMenu = (e: React.MouseEvent, item: any) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setContextMenu({ x: e.clientX, y: e.clientY, path: item.path, isDirectory: item.type === 'directory' })
+  }
+
+  const handleCreateFile = () => {
+    if (contextMenu && onCreateFile) {
+      onCreateFile(contextMenu.path)
+    }
+    setContextMenu(null)
+  }
+
+  const handleCreateFolder = () => {
+    if (contextMenu && onCreateFolder) {
+      onCreateFolder(contextMenu.path)
+    }
+    setContextMenu(null)
+  }
+
+  const handleRename = () => {
+    if (contextMenu && onRename) {
+      onRename(contextMenu.path)
+    }
+    setContextMenu(null)
+  }
+
+  const handleDelete = () => {
+    if (contextMenu && onDelete) {
+      onDelete(contextMenu.path)
+    }
+    setContextMenu(null)
+  }
+
+  // Close context menu on click outside
+  useEffect(() => {
+    const handleClick = () => setContextMenu(null)
+    document.addEventListener('click', handleClick)
+    return () => document.removeEventListener('click', handleClick)
+  }, [])
 
   const renderTree = (items: any[], depth = 0) => {
     return items.map((item: any) => {
@@ -328,6 +375,7 @@ export function FileTree({ projectId, selectedPath, onFileClick, onFolderToggle,
                 onFileClick(item.path)
               }
             }}
+            onContextMenu={(e) => handleContextMenu(e, item)}
             className={cn(
               'w-full flex items-center gap-2 px-2 py-1.5 rounded text-sm transition-colors',
               'hover:bg-dark-bgTertiary',
@@ -356,5 +404,50 @@ export function FileTree({ projectId, selectedPath, onFileClick, onFolderToggle,
     return <div className="p-4 text-center text-dark-textMuted">Loading...</div>
   }
 
-  return <div>{data ? renderTree(data) : <div className="p-4 text-center text-dark-textMuted">No files</div>}</div>
+  return (
+    <>
+      <div>{data ? renderTree(data) : <div className="p-4 text-center text-dark-textMuted">No files</div>}</div>
+      {contextMenu && (
+        <div
+          className="context-menu fixed z-50 bg-dark-bgSecondary border border-dark-border rounded-lg shadow-lg py-1 min-w-[160px]"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          role="menu"
+        >
+          <button
+            onClick={handleCreateFile}
+            className="w-full flex items-center gap-2 px-3 py-2 text-sm text-dark-text hover:bg-dark-bgTertiary"
+            role="menuitem"
+          >
+            <Plus className="h-4 w-4" />
+            New File
+          </button>
+          <button
+            onClick={handleCreateFolder}
+            className="w-full flex items-center gap-2 px-3 py-2 text-sm text-dark-text hover:bg-dark-bgTertiary"
+            role="menuitem"
+          >
+            <FolderPlus className="h-4 w-4" />
+            New Folder
+          </button>
+          <div className="border-t border-dark-border my-1" />
+          <button
+            onClick={handleRename}
+            className="w-full flex items-center gap-2 px-3 py-2 text-sm text-dark-text hover:bg-dark-bgTertiary"
+            role="menuitem"
+          >
+            <Edit2 className="h-4 w-4" />
+            Rename
+          </button>
+          <button
+            onClick={handleDelete}
+            className="w-full flex items-center gap-2 px-3 py-2 text-sm text-dark-text hover:bg-dark-bgTertiary text-destructive"
+            role="menuitem"
+          >
+            <Trash2 className="h-4 w-4" />
+            Delete
+          </button>
+        </div>
+      )}
+    </>
+  )
 }

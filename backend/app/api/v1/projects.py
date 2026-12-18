@@ -10,12 +10,12 @@ from uuid import UUID
 from app.db.database import get_db_session
 from app.api.deps import get_current_user
 from app.models.models import User, Project, ProjectMember, WorkspaceMember
-from app.schemas.auth import Project, ProjectCreate, ProjectUpdate, ProjectMember, ProjectMemberAdd, ProjectMemberUpdate
+from app.schemas.auth import Project as ProjectSchema, ProjectCreate, ProjectUpdate, ProjectMember as ProjectMemberSchema, ProjectMemberAdd, ProjectMemberUpdate
 
 router = APIRouter()
 
 
-@router.get("", response_model=list[Project])
+@router.get("", response_model=list[ProjectSchema])
 async def list_projects(
     workspace_id: UUID,
     current_user: User = Depends(get_current_user),
@@ -41,7 +41,7 @@ async def list_projects(
     return list(result.scalars().all())
 
 
-@router.post("", response_model=Project, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=ProjectSchema, status_code=status.HTTP_201_CREATED)
 async def create_project(
     workspace_id: UUID,
     request: ProjectCreate,
@@ -90,7 +90,7 @@ async def create_project(
     return project
 
 
-@router.get("/{project_id}", response_model=Project)
+@router.get("/{project_id}", response_model=ProjectSchema)
 async def get_project(
     project_id: UUID,
     current_user: User = Depends(get_current_user),
@@ -110,7 +110,7 @@ async def get_project(
     return project
 
 
-@router.patch("/{project_id}", response_model=Project)
+@router.patch("/{project_id}", response_model=ProjectSchema)
 async def update_project(
     project_id: UUID,
     request: ProjectUpdate,
@@ -158,7 +158,7 @@ async def delete_project(
     await db.flush()
 
 
-@router.get("/{project_id}/members", response_model=list[ProjectMember])
+@router.get("/{project_id}/members", response_model=list[ProjectMemberSchema])
 async def list_project_members(
     project_id: UUID,
     current_user: User = Depends(get_current_user),
@@ -174,7 +174,7 @@ async def list_project_members(
     return list(result.scalars().all())
 
 
-@router.post("/{project_id}/members", response_model=ProjectMember, status_code=status.HTTP_201_CREATED)
+@router.post("/{project_id}/members", response_model=ProjectMemberSchema, status_code=status.HTTP_201_CREATED)
 async def add_project_member(
     project_id: UUID,
     request: ProjectMemberAdd,
@@ -212,7 +212,7 @@ async def add_project_member(
     return member
 
 
-@router.patch("/{project_id}/members/{user_id}", response_model=ProjectMember)
+@router.patch("/{project_id}/members/{user_id}", response_model=ProjectMemberSchema)
 async def update_project_member(
     project_id: UUID,
     user_id: UUID,
@@ -278,7 +278,7 @@ async def get_project_member(
     user_id: UUID,
     current_user: User,
     db: AsyncSession,
-) -> ProjectMember:
+) -> ProjectMemberSchema:
     from sqlalchemy import select
     result = await db.execute(
         select(ProjectMember)

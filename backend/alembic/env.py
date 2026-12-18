@@ -14,8 +14,8 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 # Add backend to path
 sys.path.append(str(Path(__file__).parent.parent))
 
-from backend.config import settings
-from backend.models import Base
+from app.core.config import settings
+from app.models.models import Base
 
 # Alembic Config object
 config = context.config

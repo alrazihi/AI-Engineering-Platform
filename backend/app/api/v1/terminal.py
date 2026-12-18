@@ -239,64 +239,131 @@ async def execute_command(
 async def terminal_stream(
     websocket: WebSocket,
     session_id: UUID,
-    current_user: User = Depends(get_current_user),
+    token: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db_session),
 ):
     """WebSocket endpoint for real-time terminal output streaming.
-
-    Sends stdout/stderr chunks as they become available. Supports
-    interactive commands with timeout. The client sends a JSON message
-    with the command to execute, and the server streams output until
-    completion or timeout.
+    
+    Browser WebSocket clients cannot set Authorization headers, so a `token`
+    query parameter is accepted as an alternative bearer credential.
+    Commands are sent as JSON {command, timeout} and output is streamed
+    incrementally until completion or timeout. The connection remains open
+    for additional commands (interactive session).
     """
+    # --- Authentication: accept token query param or Authorization header ---
+    User = None  # type: ignore
+    if token:
+        # Use token query param (browser WebSocket can't set Authorization header)
+        from fastapi import HTTPException as Exc
+        from starlette.status import HTTP_401_UNAUTHORIZED
+        credentials_exception = Exc(
+            status_code=HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+        )
+        try:
+            from app.services.auth import decode_token, TokenPayload
+            payload = decode_token(token)
+            if payload.type != "access":
+                raise credentials_exception
+            user_id = payload.sub
+            if not user_id:
+                raise credentials_exception
+            from sqlalchemy import select
+            from app.models.models import User as UserModel
+            result = await db.execute(select(UserModel).where(UserModel.id == user_id))
+            User = result.scalar_one_or_none()
+            if not User or not User.is_active:
+                User = None
+        except Exception:
+            User = None
+    else:
+        # Fall back to Authorization header
+        from fastapi import HTTPException as Exc
+        from starlette.status import HTTP_401_UNAUTHORIZED
+        credentials_exception = Exc(
+            status_code=HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+        try:
+            User = await get_current_user(token or "", db)  # type: ignore
+        except Exception:
+            User = None
+    
+    if not User:
+        await websocket.close(code=4001, reason="Unauthorized")
+        return
+    
     # Verify session exists
     tservice = TerminalService(db)
     session = await tservice.get_session(session_id)
     if not session:
         await websocket.close(code=4004, reason="Session not found")
         return
-
+    
+    # Get execution environment (no container_id requirement for local subprocess fallback)
     env = await db.execute(
         select(ExecutionEnvironment).where(ExecutionEnvironment.id == session.environment_id)
     )
     env = env.scalar_one_or_none()
-    if not env or not env.container_id:
-        await websocket.close(code=4004, reason="Environment not running")
+    if not env:
+        await websocket.close(code=4004, reason="Environment not found")
         return
-
+    
     await websocket.accept()
     connection_manager.connect(str(session_id), websocket)
-
+    
     try:
-        # Wait for client's first message: the command to execute
-        msg = await websocket.receive_json()
-        command = msg.get("command", "")
-        timeout = msg.get("timeout", 30)
-
-        # Start streaming output to all connected clients
-        result = await tservice.stream_command_output(
-            session_id=session_id,
-            command=command,
-            timeout=timeout,
-            on_output=lambda chunk: connection_manager.broadcast(
-                session_id, {"type": "output", "chunk": chunk}
-            ),
-        )
-
-        # Send final result to all connected clients
-        await connection_manager.broadcast(
-            session_id, {
-                "type": "complete",
-                "exit_code": result.exit_code,
-                "stdout": result.stdout,
-                "stderr": result.stderr,
-                "duration_ms": result.duration_ms,
-                "timed_out": result.timed_out,
-                "terminated": result.terminated,
-            }
-        )
-
-        await websocket.close()
+        while True:
+            # Wait for next client message
+            try:
+                msg = await websocket.receive_json()
+            except Exception:
+                break
+            
+            if msg.get("type") == "resize":
+                # Propagate resize to all connected clients
+                cols = msg.get("cols", 80)
+                rows = msg.get("rows", 24)
+                await connection_manager.broadcast(
+                    str(session_id), {
+                        "type": "resize",
+                        "cols": cols,
+                        "rows": rows,
+                    }
+                )
+            elif msg.get("type") == "command":
+                command = msg.get("command", "")
+                timeout = msg.get("timeout", 30)
+                
+                if not command.strip():
+                    continue
+                
+                # Execute command and stream output
+                result = await tservice.stream_command_output(
+                    session_id=session_id,
+                    command=command,
+                    timeout=timeout,
+                    on_output=lambda chunk: connection_manager.broadcast(
+                        session_id, {"type": "output", "chunk": chunk}
+                    ),
+                )
+                
+                # Send final result to all connected clients
+                await connection_manager.broadcast(
+                    session_id, {
+                        "type": "complete",
+                        "exit_code": result.exit_code,
+                        "stdout": result.stdout,
+                        "stderr": result.stderr,
+                        "duration_ms": result.duration_ms,
+                        "timed_out": result.timed_out,
+                        "terminated": result.terminated,
+                    }
+                )
+            else:
+                # Unknown message type - ignore
+                continue
     except WebSocketDisconnect:
         connection_manager.disconnect(str(session_id), websocket)
     except Exception as e:

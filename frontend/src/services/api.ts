@@ -178,6 +178,65 @@ class ApiService {
     return this.request('GET', `/projects/${projectId}/files/search`, undefined, params)
   }
 
+  // File operations
+  async renameFile(projectId: string, oldPath: string, newPath: string): Promise<{ old_path: string; new_path: string; message: string }> {
+    return this.request('POST', `/projects/${projectId}/files/rename`, { old_path: oldPath, new_path: newPath })
+  }
+
+  async createFolder(projectId: string, path: string): Promise<{ path: string; message: string }> {
+    return this.request('POST', `/projects/${projectId}/files/mkdir`, { path })
+  }
+
+  // Git
+  async getGitStatus(projectId: string): Promise<any> {
+    return this.request('GET', `/git/projects/${projectId}/status`)
+  }
+
+  async getGitDiff(projectId: string, staged: boolean = false, file?: string): Promise<any> {
+    const params: Record<string, any> = { staged }
+    if (file) params.file = file
+    return this.request('GET', `/git/projects/${projectId}/diff`, undefined, params)
+  }
+
+  async commit(projectId: string, message: string, files?: string[], amend: boolean = false, signoff: boolean = false): Promise<any> {
+    return this.request('POST', `/git/projects/${projectId}/commit`, { message, files, amend, signoff })
+  }
+
+  async push(projectId: string, remote: string = 'origin', branch?: string, force: boolean = false, tags: boolean = false): Promise<any> {
+    return this.request('POST', `/git/projects/${projectId}/push`, { remote, branch, force, tags })
+  }
+
+  async pull(projectId: string, remote: string = 'origin', branch?: string, rebase: boolean = false): Promise<any> {
+    return this.request('POST', `/git/projects/${projectId}/pull`, { remote, branch, rebase })
+  }
+
+  async getBranches(projectId: string): Promise<any[]> {
+    return this.request('GET', `/git/projects/${projectId}/branches`)
+  }
+
+  async getCommits(projectId: string, branch?: string, path?: string, limit: number = 50): Promise<any[]> {
+    const params: Record<string, any> = { limit }
+    if (branch) params.branch = branch
+    if (path) params.path = path
+    return this.request('GET', `/git/projects/${projectId}/commits`, undefined, params)
+  }
+
+  async stageFiles(projectId: string, files: string[]): Promise<any> {
+    return this.request('POST', `/git/projects/${projectId}/stage`, { files })
+  }
+
+  async unstageFiles(projectId: string, files: string[]): Promise<any> {
+    return this.request('POST', `/git/projects/${projectId}/unstage`, { files })
+  }
+
+  async checkoutBranch(projectId: string, branch: string, createNew: boolean = false): Promise<any> {
+    return this.request('POST', `/git/projects/${projectId}/checkout`, { branch, create_new: createNew })
+  }
+
+  async revertCommit(projectId: string, sha: string): Promise<any> {
+    return this.request('POST', `/git/projects/${projectId}/revert`, { sha })
+  }
+
   getClient() {
     return this.client
   }

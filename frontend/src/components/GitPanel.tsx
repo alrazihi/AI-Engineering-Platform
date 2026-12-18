@@ -121,17 +121,11 @@ export function GitPanel({
     setLoading(true)
     try {
       if (currentlyStaged) {
-        // Unstage - we'd need an API for this, for now just reload
-        await api.request('POST', `/git/projects/${projectId}/commit`, { 
-          message: 'WIP', 
-          files: [filePath] 
-        })
+        // Unstage
+        await api.request('POST', `/git/projects/${projectId}/unstage`, { files: [filePath] })
       } else {
         // Stage
-        await api.request('POST', `/git/projects/${projectId}/commit`, { 
-          message: 'WIP', 
-          files: [filePath] 
-        })
+        await api.request('POST', `/git/projects/${projectId}/stage`, { files: [filePath] })
       }
       loadStatus()
       loadDiff(!currentlyStaged)
@@ -194,14 +188,17 @@ export function GitPanel({
   const handleSwitchBranch = useCallback(async (branchName: string) => {
     setLoading(true)
     try {
-      // This would need a checkout API - for now just show the command
-      setError(`Use terminal to run: git checkout ${branchName}`)
+      await api.request('POST', `/git/projects/${projectId}/checkout`, { branch: branchName })
+      loadStatus()
+      loadBranches()
+      loadCommits()
+      loadDiff()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to switch branch')
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [projectId, loadStatus, loadBranches, loadCommits, loadDiff])
 
   // Refresh
   const handleRefresh = useCallback(() => {

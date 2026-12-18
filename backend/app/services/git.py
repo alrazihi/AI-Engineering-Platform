@@ -373,3 +373,76 @@ class GitService:
             ]
         except Exception as e:
             return [{"error": str(e)}]
+    
+    def stage_files(self, project_id: UUID, files: List[str]) -> Dict[str, Any]:
+        """Stage files."""
+        repo = self._get_repo(project_id)
+        if not repo:
+            return {"error": "Repository not found"}
+        
+        try:
+            repo.index.add(files)
+            return {"success": True, "staged": files}
+        except Exception as e:
+            return {"error": str(e)}
+    
+    def unstage_files(self, project_id: UUID, files: List[str]) -> Dict[str, Any]:
+        """Unstage files."""
+        repo = self._get_repo(project_id)
+        if not repo:
+            return {"error": "Repository not found"}
+        
+        try:
+            # Use reset HEAD to unstage
+            repo.index.reset(files)
+            return {"success": True, "unstaged": files}
+        except Exception as e:
+            return {"error": str(e)}
+    
+    def checkout_branch(self, project_id: UUID, branch_name: str, create_new: bool = False) -> Dict[str, Any]:
+        """Checkout a branch."""
+        repo = self._get_repo(project_id)
+        if not repo:
+            return {"error": "Repository not found"}
+        
+        try:
+            if create_new:
+                # Create and checkout new branch
+                new_branch = repo.create_head(branch_name)
+                new_branch.checkout()
+            else:
+                # Checkout existing branch (local or remote)
+                try:
+                    branch = repo.branches[branch_name]
+                    branch.checkout()
+                except IndexError:
+                    # Try remote branch
+                    for remote in repo.remotes:
+                        try:
+                            ref = remote.refs[branch_name]
+                            branch = repo.create_head(branch_name, ref)
+                            branch.set_tracking_branch(ref)
+                            branch.checkout()
+                            break
+                        except (IndexError, KeyError):
+                            continue
+                    else:
+                        return {"error": f"Branch '{branch_name}' not found"}
+            
+            return {"success": True, "branch": branch_name}
+        except Exception as e:
+            return {"error": str(e)}
+    
+    def revert_commit(self, project_id: UUID, commit_sha: str) -> Dict[str, Any]:
+        """Revert a commit."""
+        repo = self._get_repo(project_id)
+        if not repo:
+            return {"error": "Repository not found"}
+        
+        try:
+            commit = repo.commit(commit_sha)
+            # Use git revert
+            repo.git.revert(commit_sha, "--no-commit")
+            return {"success": True, "reverted": commit_sha}
+        except Exception as e:
+            return {"error": str(e)}

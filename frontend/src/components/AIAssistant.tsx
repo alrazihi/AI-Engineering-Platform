@@ -227,15 +227,21 @@ export function AIAssistant({
     setMessages(prev => [...prev, assistantMessage])
 
     try {
-      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'}/assistant/conversations/${activeConversationId}/messages/stream`, {
+      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'}/assistant/projects/${projectId}/chat`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${localStorage.getItem('access_token')}`,
         },
         body: JSON.stringify({ 
-          content: userMessage.content,
-          stream: true 
+          message: userMessage.content,
+          conversation_id: activeConversationId,
+          stream: true,
+          context: {
+            include_context: true,
+            max_files: 5,
+            max_symbols: 20,
+          },
         }),
       })
 

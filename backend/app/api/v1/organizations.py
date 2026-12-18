@@ -2,15 +2,15 @@
 Organization routes.
 """
 
-from datetime import timezone
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID
 
 from app.db.database import get_db_session
 from app.api.deps import get_current_user
-from app.models.models import User, Organization, OrganizationMember
-from app.schemas.auth import Organization, OrganizationCreate, OrganizationUpdate, OrganizationMember, OrganizationMemberInvite, OrganizationMemberUpdate
+from app.models.models import User, Organization as OrganizationModel, OrganizationMember
+from app.schemas.auth import Organization, OrganizationCreate, OrganizationUpdate, OrganizationMember as OrganizationMemberSchema, OrganizationMemberInvite, OrganizationMemberUpdate
 
 router = APIRouter()
 
@@ -23,8 +23,8 @@ async def list_organizations(
     """List organizations user is a member of."""
     from sqlalchemy import select
     result = await db.execute(
-        select(Organization)
-        .join(OrganizationMember, Organization.id == OrganizationMember.organization_id)
+        select(OrganizationModel)
+        .join(OrganizationMember, OrganizationModel.id == OrganizationMember.organization_id)
         .where(OrganizationMember.user_id == current_user.id)
     )
     return list(result.scalars().all())
@@ -39,11 +39,11 @@ async def create_organization(
     """Create a new organization."""
     from sqlalchemy import select
     # Check slug availability
-    existing = await db.execute(select(Organization).where(Organization.slug == request.slug))
+    existing = await db.execute(select(OrganizationModel).where(OrganizationModel.slug == request.slug))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Slug already taken")
 
-    org = Organization(
+    org = OrganizationModel(
         name=request.name,
         slug=request.slug,
         description=request.description,
@@ -74,9 +74,9 @@ async def get_organization(
     """Get organization details."""
     from sqlalchemy import select
     result = await db.execute(
-        select(Organization)
-        .join(OrganizationMember, Organization.id == OrganizationMember.organization_id)
-        .where(Organization.id == organization_id)
+        select(OrganizationModel)
+        .join(OrganizationMember, OrganizationModel.id == OrganizationMember.organization_id)
+        .where(OrganizationModel.id == organization_id)
         .where(OrganizationMember.user_id == current_user.id)
     )
     org = result.scalar_one_or_none()
@@ -105,8 +105,8 @@ async def update_organization(
         raise HTTPException(status_code=403, detail="Not authorized")
 
     await db.execute(
-        update(Organization)
-        .where(Organization.id == organization_id)
+        update(OrganizationModel)
+        .where(OrganizationModel.id == organization_id)
         .values(**request.model_dump(exclude_unset=True))
     )
     await db.flush()
@@ -131,11 +131,11 @@ async def delete_organization(
     if not result.scalar_one_or_none():
         raise HTTPException(status_code=403, detail="Only owner can delete organization")
 
-    await db.execute(delete(Organization).where(Organization.id == organization_id))
+    await db.execute(delete(OrganizationModel).where(OrganizationModel.id == organization_id))
     await db.flush()
 
 
-@router.get("/{organization_id}/members", response_model=list[OrganizationMember])
+@router.get("/{organization_id}/members", response_model=list[OrganizationMemberSchema])
 async def list_members(
     organization_id: UUID,
     current_user: User = Depends(get_current_user),
@@ -160,7 +160,7 @@ async def list_members(
     return list(result.scalars().all())
 
 
-@router.post("/{organization_id}/members", response_model=OrganizationMember, status_code=status.HTTP_201_CREATED)
+@router.post("/{organization_id}/members", response_model=OrganizationMemberSchema, status_code=status.HTTP_201_CREATED)
 async def invite_member(
     organization_id: UUID,
     request: OrganizationMemberInvite,
@@ -207,7 +207,7 @@ async def invite_member(
     return member
 
 
-@router.patch("/{organization_id}/members/{user_id}", response_model=OrganizationMember)
+@router.patch("/{organization_id}/members/{user_id}", response_model=OrganizationMemberSchema)
 async def update_member(
     organization_id: UUID,
     user_id: UUID,
@@ -277,7 +277,7 @@ async def get_member(
     user_id: UUID,
     current_user: User,
     db: AsyncSession,
-) -> OrganizationMember:
+) -> OrganizationMemberSchema:
     from sqlalchemy import select
     result = await db.execute(
         select(OrganizationMember)

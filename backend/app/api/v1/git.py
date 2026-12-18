@@ -166,3 +166,92 @@ async def list_commits(
     
     service = GitService(db)
     return service.list_commits(project_id, branch=branch, path=path, limit=limit)
+
+
+@router.post("/projects/{project_id}/stage")
+async def stage_files(
+    project_id: UUID,
+    request: dict,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Stage files."""
+    project = await db.execute(select(Project).where(Project.id == project_id))
+    project = project.scalar_one_or_none()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    service = GitService(db)
+    result = service.stage_files(project_id, request.get("files", []))
+    
+    if "error" in result:
+        raise HTTPException(status_code=400, detail=result["error"])
+    
+    return result
+
+
+@router.post("/projects/{project_id}/unstage")
+async def unstage_files(
+    project_id: UUID,
+    request: dict,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Unstage files."""
+    project = await db.execute(select(Project).where(Project.id == project_id))
+    project = project.scalar_one_or_none()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    service = GitService(db)
+    result = service.unstage_files(project_id, request.get("files", []))
+    
+    if "error" in result:
+        raise HTTPException(status_code=400, detail=result["error"])
+    
+    return result
+
+
+@router.post("/projects/{project_id}/checkout")
+async def checkout_branch(
+    project_id: UUID,
+    branch: str = Query(...),
+    create_new: bool = Query(False),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Checkout a branch."""
+    project = await db.execute(select(Project).where(Project.id == project_id))
+    project = project.scalar_one_or_none()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    service = GitService(db)
+    result = service.checkout_branch(project_id, branch, create_new=create_new)
+    
+    if "error" in result:
+        raise HTTPException(status_code=400, detail=result["error"])
+    
+    return result
+
+
+@router.post("/projects/{project_id}/revert")
+async def revert_commit(
+    project_id: UUID,
+    request: dict,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Revert a commit."""
+    project = await db.execute(select(Project).where(Project.id == project_id))
+    project = project.scalar_one_or_none()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    service = GitService(db)
+    result = service.revert_commit(project_id, request.get("sha"))
+    
+    if "error" in result:
+        raise HTTPException(status_code=400, detail=result["error"])
+    
+    return result

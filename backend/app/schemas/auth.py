@@ -656,6 +656,7 @@ class ChatRequest(BaseModel):
     message: str
     conversation_id: Optional[UUID] = None
     context: Optional[Dict[str, Any]] = None
+    stream: Optional[bool] = None
 
 
 class ChatResponse(BaseModel):
