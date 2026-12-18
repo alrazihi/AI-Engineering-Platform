@@ -600,10 +600,13 @@ class SpecializedAgentFactory:
 class PlanningAgent:
     """Agent that creates execution plans for tasks."""
     
-    def __init__(self, db: AsyncSession, role: Optional[AgentRole] = None):
+    def __init__(self, db: AsyncSession, role: Optional[AgentRole] = None, gateway: Optional["ModelGateway"] = None):
         self.db = db
         self.assistant = AssistantService(db)
+        if gateway is not None:
+            self.assistant.gateway = gateway
         self.role = role or AgentRole.GENERAL
+        self.gateway = gateway
     
     async def create_plan(self, task: AgentTask) -> AgentPlan:
         """Create an execution plan for a task."""
@@ -1061,11 +1064,11 @@ class AgentOrchestrator:
             ExecutionAgent._execution_locks[task_id] = asyncio.Lock()
         return ExecutionAgent._execution_locks[task_id]
 
-    def __init__(self, db: AsyncSession, event_bus: Optional["AgentEventBus"] = None):
+    def __init__(self, db: AsyncSession, event_bus: Optional["AgentEventBus"] = None, gateway: Optional["ModelGateway"] = None):
         self.db = db
         self.event_bus = event_bus or AgentEventBus(db)
-        self.planning_agent = PlanningAgent(db)
-        self.execution_agent = ExecutionAgent(db, event_bus=self.event_bus)
+        self.planning_agent = PlanningAgent(db, gateway=gateway)
+        self.execution_agent = ExecutionAgent(db, event_bus=self.event_bus, gateway=gateway)
         self._execution_semaphore = asyncio.Semaphore(3)  # Max 3 concurrent executions
 
     async def _get_ready_task_ids(self, all_task_ids: List[UUID]) -> List[UUID]:

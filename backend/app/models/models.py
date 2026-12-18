@@ -718,7 +718,7 @@ class CodeSymbol(UUIDMixin, TimestampMixin, Base):
     parameters: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)
     return_type: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     complexity: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    extra_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    extra_model_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
     repository: Mapped[Repository] = relationship(back_populates="code_symbols")
     file: Mapped[IndexedFile] = relationship(back_populates="symbols")
@@ -841,7 +841,7 @@ class AgentTask(UUIDMixin, TimestampMixin, Base):
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     total_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     total_cost: Mapped[float] = mapped_column(default=0.0, nullable=False)
-    task_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    task_model_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
     project: Mapped[Project] = relationship(back_populates="agent_tasks")
     creator: Mapped[User] = relationship(back_populates="agent_tasks")
@@ -1068,7 +1068,7 @@ class Conversation(UUIDMixin, TimestampMixin, Base):
     max_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     is_pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    conversation_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    conversation_model_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
     project: Mapped[Optional[Project]] = relationship(back_populates="conversations")
     user: Mapped[User] = relationship(back_populates="conversations")
@@ -1099,7 +1099,7 @@ class Message(UUIDMixin, TimestampMixin, Base):
     tokens_input: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     tokens_output: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     cost: Mapped[float] = mapped_column(default=0.0, nullable=False)
-    message_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    message_model_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages")
 
@@ -1210,7 +1210,7 @@ class ReviewRequest(UUIDMixin, TimestampMixin, Base):
     closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     base_commit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     head_commit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    review_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    review_model_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
     project: Mapped[Project] = relationship(back_populates="review_requests")
     author: Mapped[User] = relationship(foreign_keys=[author_id])
@@ -1332,7 +1332,7 @@ class ApprovalRequest(UUIDMixin, TimestampMixin, Base):
     decision_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     decision_feedback: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    approval_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    approval_model_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
     task: Mapped[AgentTask] = relationship(foreign_keys=[task_id])
     execution: Mapped[Optional[AgentExecution]] = relationship(foreign_keys=[execution_id])
@@ -1363,7 +1363,7 @@ class ApprovalDecision(UUIDMixin, TimestampMixin, Base):
         nullable=False,
     )
     feedback: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    approval_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    approval_model_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
     request: Mapped[ApprovalRequest] = relationship(back_populates="decisions")
     decider: Mapped[User] = relationship(foreign_keys=[decider_id])
@@ -1484,7 +1484,7 @@ class UsageMetric(UUIDMixin, TimestampMixin, Base):
     metric_name: Mapped[str] = mapped_column(String(100), nullable=False)
     value: Mapped[float] = mapped_column(default=0.0, nullable=False)
     unit: Mapped[str] = mapped_column(String(20), default="count", nullable=False)
-    metric_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    metric_model_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     recorded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -1848,3 +1848,405 @@ class AgentEvent(UUIDMixin, TimestampMixin, Base):
             "sequence": self.sequence,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
+
+# ============================================================================
+# Model Gateway Models (Phase 6.2: Intelligent AI Model Management)
+# ============================================================================
+
+class ModelCapability(str, enum.Enum):
+    """Model capability flags."""
+    CHAT = "chat"
+    CODE_GENERATION = "code_generation"
+    REASONING = "reasoning"
+    TOOL_CALLING = "tool_calling"
+    STRUCTURED_OUTPUT = "structured_output"
+    STREAMING = "streaming"
+    VISION = "vision"
+    EMBEDDING = "embedding"
+    SUMMARIZATION = "summarization"
+    DEBUGGING = "debugging"
+
+
+class ModelTaskType(str, enum.Enum):
+    """Task types for model routing."""
+    SIMPLE_CHAT = "simple_chat"
+    CODE_GENERATION = "code_generation"
+    ARCHITECTURE_PLANNING = "architecture_planning"
+    REPOSITORY_EXPLORATION = "repository_exploration"
+    CODE_REVIEW = "code_review"
+    DEBUGGING = "debugging"
+    SUMMARIZATION = "summarization"
+    EMBEDDINGS = "embeddings"
+    AGENT_PLANNING = "agent_planning"
+    AGENT_EXECUTION = "agent_execution"
+    TEST_FAILURE_ANALYSIS = "test_failure_analysis"
+
+
+class RetryPolicy(str, enum.Enum):
+    """Retry policy modes."""
+    NONE = "none"
+    EXPONENTIAL_BACKOFF = "exponential_backoff"
+    FIXED_DELAY = "fixed_delay"
+
+
+class FallbackPolicy(str, enum.Enum):
+    """Provider failover policies."""
+    PRIMARY_ONLY = "primary_only"
+    PRIMARY_WITH_SAME_PROVIDER = "primary_with_same_provider"
+    PRIMARY_WITH_CROSS_PROVIDER = "primary_with_cross_provider"
+    CHEAPEST_ELIGIBLE = "cheapest_eligible"
+    FASTEST_ELIGIBLE = "fastest_eligible"
+    HIGHEST_QUALITY_ELIGIBLE = "highest_quality_eligible"
+
+
+class ErrorCategory(str, enum.Enum):
+    """Normalized error categories for retry classification."""
+    TRANSIENT = "transient"
+    RATE_LIMITED = "rate_limited"
+    AUTH = "auth"
+    QUOTA = "quota"
+    BILLING = "billing"
+    INVALID_REQUEST = "invalid_request"
+    UNSUPPORTED_MODEL = "unsupported_model"
+    CONTEXT_TOO_LONG = "context_too_long"
+    CONTENT_POLICY = "content_policy"
+    UNKNOWN = "unknown"
+
+
+class RequestStatus(str, enum.Enum):
+    """Model request status."""
+    PENDING = "pending"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    RETRYING = "retrying"
+    CANCELLED = "cancelled"
+    FAILED_OVER = "failed_over"
+
+
+class CircuitState(str, enum.Enum):
+    """Circuit breaker states."""
+    CLOSED = "closed"
+    OPEN = "open"
+    HALF_OPEN = "half_open"
+
+
+class ModelInfo(UUIDMixin, TimestampMixin, Base):
+    """Model registry entry with verified capabilities."""
+    __tablename__ = "model_info"
+
+    provider_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("model_providers.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    model_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    context_window: Mapped[int] = mapped_column(Integer, nullable=False)
+    max_output_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    input_price_per_1m: Mapped[Optional[float]] = mapped_column(nullable=True)
+    output_price_per_1m: Mapped[Optional[float]] = mapped_column(nullable=True)
+    capabilities: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    allowed_task_types: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_approved_by_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    embedding_dimensions: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    stream_support: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    tool_calling_support: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    structured_output_support: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    vision_support: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    reasoning_support: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    priority: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    model_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+    provider = relationship("ModelProvider")
+
+    __table_args__ = (
+        UniqueConstraint("provider_id", "model_id", name="uq_model_info_provider_model"),
+        Index("ix_model_info_enabled", "is_enabled"),
+        Index("ix_model_info_provider", "provider_id"),
+    )
+
+
+class ModelRoutingPolicyModel(UUIDMixin, TimestampMixin, Base):
+    """Task-based model routing policy."""
+    __tablename__ = "model_routing_policies"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    task_type: Mapped[ModelTaskType] = mapped_column(
+        Enum(ModelTaskType, native_enum=False, values_callable=lambda x: [e.value for e in x]),
+        nullable=False,
+    )
+    primary_provider: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    primary_model: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    fallback_chain: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    fallback_policy: Mapped[FallbackPolicy] = mapped_column(
+        Enum(FallbackPolicy, native_enum=False, values_callable=lambda x: [e.value for e in x]),
+        default=FallbackPolicy.PRIMARY_WITH_SAME_PROVIDER,
+        nullable=False,
+    )
+    retry_policy: Mapped[RetryPolicy] = mapped_column(
+        Enum(RetryPolicy, native_enum=False, values_callable=lambda x: [e.value for e in x]),
+        default=RetryPolicy.EXPONENTIAL_BACKOFF,
+        nullable=False,
+    )
+    max_retries: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    max_retry_seconds: Mapped[int] = mapped_column(Integer, default=120, nullable=False)
+    initial_backoff_ms: Mapped[int] = mapped_column(Integer, default=500, nullable=False)
+    max_backoff_ms: Mapped[int] = mapped_column(Integer, default=30000, nullable=False)
+    cost_limit_per_request: Mapped[Optional[float]] = mapped_column(nullable=True)
+    max_context_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    require_tool_calling: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    require_streaming: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "task_type", name="uq_routing_policy_org_task"),
+        Index("ix_routing_policy_org", "organization_id"),
+    )
+
+
+class ModelRequestLog(UUIDMixin, TimestampMixin, Base):
+    """Persistent model request history."""
+    __tablename__ = "model_request_logs"
+
+    request_id: Mapped[str] = mapped_column(String(200), nullable=False, index=True, unique=True)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    project_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    conversation_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    agent_run_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), nullable=True, index=True
+    )
+    task_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), nullable=True, index=True
+    )
+    task_type: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    operation_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    provider: Mapped[str] = mapped_column(String(100), nullable=False)
+    model: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[RequestStatus] = mapped_column(
+        Enum(RequestStatus, native_enum=False, values_callable=lambda x: [e.value for e in x]),
+        default=RequestStatus.PENDING,
+        nullable=False,
+    )
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_latency_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    estimated_cost: Mapped[float] = mapped_column(default=0.0, nullable=False)
+    actual_cost: Mapped[Optional[float]] = mapped_column(nullable=True)
+    error_category: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    fallback_occurred: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    cancelled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(200), nullable=True, index=True)
+
+
+class ModelRequestAttempt(UUIDMixin, TimestampMixin, Base):
+    """Individual retry attempts for a model request."""
+    __tablename__ = "model_request_attempts"
+
+    request_id: Mapped[str] = mapped_column(String(200), ForeignKey("model_request_logs.request_id", ondelete="CASCADE"), nullable=False, index=True)
+    attempt_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    provider: Mapped[str] = mapped_column(String(100), nullable=False)
+    model: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[RequestStatus] = mapped_column(
+        Enum(RequestStatus, native_enum=False, values_callable=lambda x: [e.value for e in x]),
+        default=RequestStatus.IN_PROGRESS,
+        nullable=False,
+    )
+    error_category: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    latency_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    estimated_cost: Mapped[float] = mapped_column(default=0.0, nullable=False)
+    retry_delay_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    provider_request_id: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("request_id", "attempt_number", name="uq_attempt_request_number"),
+        Index("ix_attempt_request", "request_id"),
+    )
+
+
+class ProviderHealthRecord(UUIDMixin, TimestampMixin, Base):
+    """Provider health metrics."""
+    __tablename__ = "provider_health"
+
+    provider_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("model_providers.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    model: Mapped[Optional[str]] = mapped_column(String(200), nullable=True, index=True)
+    success_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    failure_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    success_rate: Mapped[float] = mapped_column(default=1.0, nullable=False)
+    avg_latency_ms: Mapped[Optional[float]] = mapped_column(nullable=True)
+    last_error_category: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    last_error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_error_at: Mapped[Optional[DateTime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[Optional[DateTime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_healthy: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    provider = relationship("ModelProvider")
+
+    __table_args__ = (
+        UniqueConstraint("provider_id", "model", name="uq_health_provider_model"),
+        Index("ix_health_provider", "provider_id"),
+    )
+
+
+class CircuitBreakerStateModel(UUIDMixin, TimestampMixin, Base):
+    """Circuit breaker state per provider/model."""
+    __tablename__ = "circuit_breaker_states"
+
+    provider_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("model_providers.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    model: Mapped[Optional[str]] = mapped_column(String(200), nullable=True, index=True)
+    state: Mapped[CircuitState] = mapped_column(
+        Enum(CircuitState, native_enum=False, values_callable=lambda x: [e.value for e in x]),
+        default=CircuitState.CLOSED,
+        nullable=False,
+    )
+    failure_threshold: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+    failure_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    recovery_timeout_seconds: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
+    opened_at: Mapped[Optional[DateTime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    half_open_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    half_open_max_attempts: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    last_failure_at: Mapped[Optional[DateTime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    probe_success_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("provider_id", "model", name="uq_circuit_provider_model"),
+        Index("ix_circuit_state", "state"),
+    )
+
+
+class RateLimitStateRecord(UUIDMixin, TimestampMixin, Base):
+    """Rate limit state per provider/model."""
+    __tablename__ = "rate_limit_states"
+
+    provider_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("model_providers.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    model: Mapped[Optional[str]] = mapped_column(String(200), nullable=True, index=True)
+    limit_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    limit_value: Mapped[int] = mapped_column(Integer, nullable=False)
+    remaining: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    reset_at: Mapped[Optional[DateTime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    current_concurrent: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_concurrent_reached: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("provider_id", "model", "limit_type", name="uq_rate_limit_provider_model_type"),
+        Index("ix_rate_limit_reset", "reset_at"),
+    )
+
+
+class TokenUsageRecord(UUIDMixin, TimestampMixin, Base):
+    """Token usage accounting per request."""
+    __tablename__ = "token_usage_records"
+
+    request_id: Mapped[str] = mapped_column(String(200), index=True, nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    project_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    provider: Mapped[str] = mapped_column(String(100), nullable=False)
+    model: Mapped[str] = mapped_column(String(200), nullable=False)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    cached_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    reasoning_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    embedding_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_estimated: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    __table_args__ = (
+        Index("ix_token_usage_org_date", "organization_id", "created_at"),
+        Index("ix_token_usage_project_date", "project_id", "created_at"),
+    )
+
+
+class CostRecord(UUIDMixin, TimestampMixin, Base):
+    """Cost accounting per request."""
+    __tablename__ = "cost_records"
+
+    request_id: Mapped[str] = mapped_column(String(200), index=True, nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    project_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    provider: Mapped[str] = mapped_column(String(100), nullable=False)
+    model: Mapped[str] = mapped_column(String(200), nullable=False)
+    estimated_cost: Mapped[float] = mapped_column(default=0.0, nullable=False)
+    actual_cost: Mapped[Optional[float]] = mapped_column(nullable=True)
+    currency: Mapped[str] = mapped_column(String(3), default="USD", nullable=False)
+
+    __table_args__ = (
+        Index("ix_cost_org_date", "organization_id", "created_at"),
+    )
+
+
+class ModelFallbackEvent(UUIDMixin, TimestampMixin, Base):
+    """Recorded provider/model failover events."""
+    __tablename__ = "model_fallback_events"
+
+    request_id: Mapped[str] = mapped_column(String(200), index=True, nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    from_provider: Mapped[str] = mapped_column(String(100), nullable=False)
+    from_model: Mapped[str] = mapped_column(String(200), nullable=False)
+    to_provider: Mapped[str] = mapped_column(String(100), nullable=False)
+    to_model: Mapped[str] = mapped_column(String(200), nullable=False)
+    reason: Mapped[str] = mapped_column(String(255), nullable=False)
+    attempt_number: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+
+    __table_args__ = (
+        Index("ix_fallback_org_date", "organization_id", "created_at"),
+    )
+
+
+class UsageBudget(UUIDMixin, TimestampMixin, Base):
+    """Usage budgets at org/project/user level."""
+    __tablename__ = "usage_budgets"
+
+    scope_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    scope_id: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False, index=True)
+    budget_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    limit_value: Mapped[float] = mapped_column(nullable=False)
+    used_value: Mapped[float] = mapped_column(default=0.0, nullable=False)
+    warning_threshold: Mapped[float] = mapped_column(default=0.8, nullable=False)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    alert_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    period: Mapped[str] = mapped_column(String(50), default="monthly", nullable=False)
+    reset_at: Mapped[Optional[DateTime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("scope_type", "scope_id", "budget_type", "period", name="uq_budget_scope_type_period"),
+        Index("ix_budget_scope", "scope_type", "scope_id"),
+    )

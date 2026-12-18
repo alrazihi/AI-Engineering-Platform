@@ -18,9 +18,10 @@ from sqlalchemy import select, update
 
 from app.models.models import (
     Conversation, Message, ModelProvider, Project, Repository, 
-    IndexedFile, CodeSymbol, MemoryEntry
+    IndexedFile, CodeSymbol, MemoryEntry, ModelTaskType
 )
 from app.services.indexing import IndexingService
+from app.services.gateway import ModelGateway, GatewayRequest, GatewayResponse
 from app.core.config import settings
 
 
@@ -509,12 +510,37 @@ class ContextRetriever:
 class AssistantService:
     """AI Assistant service with context awareness."""
     
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: AsyncSession, gateway: Optional[ModelGateway] = None):
         self.db = db
         self.context_retriever = ContextRetriever(db)
+        self.gateway = gateway
+    
+    def get_gateway(self) -> ModelGateway:
+        """Get or lazily create the ModelGateway for this service."""
+        if self.gateway is None:
+            self.gateway = ModelGateway(self.db)
+        return self.gateway
     
     async def get_provider(self, project_id: UUID) -> BaseProvider:
         """Get the best available provider for a project."""
+        # If ModelGateway is available, use it for routing and provider resolution
+        if self.gateway is not None:
+            try:
+                gateway = self.get_gateway()
+                routing_decision = await gateway.router.route(
+                    task_type="simple_chat",
+                    provider=self._requested_provider,
+                    model=self._requested_model,
+                )
+                if routing_decision.provider and routing_decision.model:
+                    provider, _model_info = await gateway._get_provider_instance(
+                        routing_decision.provider, routing_decision.model
+                    )
+                    return provider
+            except Exception:
+                # Fall through to legacy behavior if gateway routing fails
+                pass
+        
         # Get project's organization providers
         project = await self.db.execute(
             select(Project).where(Project.id == project_id)
@@ -548,6 +574,28 @@ class AssistantService:
         
         raise ValueError("No available provider")
     
+    @property
+    def _requested_provider(self) -> Optional[str]:
+        return None
+    
+    @property
+    def _requested_model(self) -> Optional[str]:
+        return None
+
+    async def _resolve_model_via_gateway(self, project_id: UUID) -> str:
+        """Resolve model using ModelGateway routing when available."""
+        if self.gateway is not None:
+            try:
+                gateway = self.get_gateway()
+                routing_decision = await gateway.router.route(
+                    task_type="simple_chat",
+                )
+                if routing_decision.model:
+                    return routing_decision.model
+            except Exception:
+                pass
+        return "gpt-4o-mini"
+    
     async def chat(
         self,
         project_id: UUID,
@@ -570,6 +618,8 @@ class AssistantService:
             if not conversation:
                 raise ValueError("Conversation not found")
         else:
+            if model is None and self.gateway is not None:
+                model = await self._resolve_model_via_gateway(project_id)
             conversation = Conversation(
                 project_id=project_id,
                 user_id=user_id,
@@ -581,7 +631,7 @@ class AssistantService:
             self.db.add(conversation)
             await self.db.flush()
         
-        # Get provider
+        # Get provider - uses gateway routing if available
         provider = await self.get_provider(project_id)
         
         # Build messages
