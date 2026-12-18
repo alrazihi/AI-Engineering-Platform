@@ -11,7 +11,7 @@ from uuid import UUID
 from app.db.database import get_db_session
 from app.api.deps import get_current_user
 from app.models.models import User, Project, Repository, Workspace, WorkspaceMember
-from app.schemas.auth import Repository, RepositoryCreate, RepositoryUpdate
+from app.schemas.auth import Repository as RepositorySchema, RepositoryCreate, RepositoryUpdate
 
 router = APIRouter()
 
@@ -24,7 +24,7 @@ def _check_workspace_access(
     return True
 
 
-@router.get("", response_model=list[Repository])
+@router.get("", response_model=list[RepositorySchema])
 async def list_repositories(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
@@ -43,7 +43,7 @@ async def list_repositories(
     return list(result.scalars().all())
 
 
-@router.post("", response_model=Repository, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=RepositorySchema, status_code=status.HTTP_201_CREATED)
 async def create_repository(
     request: RepositoryCreate,
     current_user: User = Depends(get_current_user),
@@ -93,7 +93,7 @@ async def create_repository(
     return repo
 
 
-@router.get("/{repository_id}", response_model=Repository)
+@router.get("/{repository_id}", response_model=RepositorySchema)
 async def get_repository(
     repository_id: UUID,
     current_user: User = Depends(get_current_user),
@@ -122,7 +122,7 @@ async def get_repository(
     return repo
 
 
-@router.patch("/{repository_id}", response_model=Repository)
+@router.patch("/{repository_id}", response_model=RepositorySchema)
 async def update_repository(
     repository_id: UUID,
     request: RepositoryUpdate,

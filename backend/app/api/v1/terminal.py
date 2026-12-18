@@ -19,9 +19,9 @@ from app.api.deps import get_current_user
 from app.models.models import User, Project, ExecutionEnvironment, TerminalSession, TerminalCommand
 from app.services.terminal import ExecutionEnvironmentService, TerminalService, connection_manager
 from app.schemas.auth import (
-    ExecutionEnvironment, ExecutionEnvironmentCreate,
-    TerminalSession, TerminalSessionCreate,
-    TerminalCommand, CommandExecute, CommandResult
+    ExecutionEnvironment as ExecutionEnvironmentSchema, ExecutionEnvironmentCreate,
+    TerminalSession as TerminalSessionSchema, TerminalSessionCreate,
+    TerminalCommand as TerminalCommandSchema, CommandExecute, CommandResult
 )
 
 router = APIRouter(prefix="/terminal", tags=["Terminal"])

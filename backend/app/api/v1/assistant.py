@@ -13,7 +13,7 @@ import json
 from app.db.database import get_db_session
 from app.api.deps import get_current_user
 from app.models.models import User, Project, Conversation, Message
-from app.schemas.auth import Conversation, ConversationCreate, ConversationUpdate, Message, ChatRequest, ChatResponse
+from app.schemas.auth import Conversation as ConversationSchema, ConversationCreate, ConversationUpdate, Message as MessageSchema, ChatRequest, ChatResponse
 from app.services.assistant import AssistantService, ContextRetriever
 
 router = APIRouter(prefix="/assistant", tags=["Assistant"])
@@ -129,7 +129,7 @@ async def list_conversations(
     }
 
 
-@router.post("/projects/{project_id}/conversations", response_model=Conversation, status_code=status.HTTP_201_CREATED)
+@router.post("/projects/{project_id}/conversations", response_model=ConversationSchema, status_code=status.HTTP_201_CREATED)
 async def create_conversation(
     project_id: UUID,
     request: ConversationCreate,

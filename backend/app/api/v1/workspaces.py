@@ -9,7 +9,7 @@ from uuid import UUID
 
 from app.db.database import get_db_session
 from app.api.deps import get_current_user
-from app.models.models import User, Workspace, WorkspaceMember, OrganizationMember, Organization
+from app.models.models import User, Workspace as WorkspaceModel, WorkspaceMember as WorkspaceMemberModel, Organization as OrganizationModel, OrganizationMember as OrganizationMemberModel
 from app.schemas.auth import Workspace as WorkspaceSchema, WorkspaceCreate, WorkspaceUpdate, WorkspaceMember as WorkspaceMemberSchema
 
 router = APIRouter()
@@ -23,9 +23,9 @@ async def list_workspaces(
     """List workspaces user has access to."""
     from sqlalchemy import select
     result = await db.execute(
-        select(Workspace)
-        .join(WorkspaceMember, Workspace.id == WorkspaceMember.workspace_id)
-        .where(WorkspaceMember.user_id == current_user.id)
+        select(WorkspaceModel)
+        .join(WorkspaceMemberModel, WorkspaceModel.id == WorkspaceMemberModel.workspace_id)
+        .where(WorkspaceMemberModel.user_id == current_user.id)
     )
     return list(result.scalars().all())
 
@@ -40,7 +40,7 @@ async def create_workspace(
     from sqlalchemy import select
     # Verify the organization exists
     result = await db.execute(
-        select(Organization).where(Organization.id == request.organization_id)
+        select(OrganizationModel).where(OrganizationModel.id == request.organization_id)
     )
     organization = result.scalar_one_or_none()
     if not organization:
@@ -48,16 +48,16 @@ async def create_workspace(
 
     # Verify the current user has access to the organization
     result = await db.execute(
-        select(OrganizationMember).where(
-            OrganizationMember.organization_id == request.organization_id,
-            OrganizationMember.user_id == current_user.id,
+        select(OrganizationMemberModel).where(
+            OrganizationMemberModel.organization_id == request.organization_id,
+            OrganizationMemberModel.user_id == current_user.id,
         )
     )
     membership = result.scalar_one_or_none()
     if not membership:
         raise HTTPException(status_code=403, detail="Not authorized")
 
-    workspace = Workspace(
+    workspace = WorkspaceModel(
         organization_id=request.organization_id,
         name=request.name,
         slug=request.slug,
@@ -68,7 +68,7 @@ async def create_workspace(
     await db.flush()
 
     # Add creator as owner
-    member = WorkspaceMember(
+    member = WorkspaceMemberModel(
         workspace_id=workspace.id,
         user_id=current_user.id,
         role="owner",
@@ -88,10 +88,10 @@ async def get_workspace(
     """Get workspace details."""
     from sqlalchemy import select
     result = await db.execute(
-        select(Workspace)
-        .join(WorkspaceMember, Workspace.id == WorkspaceMember.workspace_id)
-        .where(Workspace.id == workspace_id)
-        .where(WorkspaceMember.user_id == current_user.id)
+        select(WorkspaceModel)
+        .join(WorkspaceMemberModel, WorkspaceModel.id == WorkspaceMemberModel.workspace_id)
+        .where(WorkspaceModel.id == workspace_id)
+        .where(WorkspaceMemberModel.user_id == current_user.id)
     )
     workspace = result.scalar_one_or_none()
     if not workspace:
@@ -109,17 +109,17 @@ async def update_workspace(
     """Update workspace."""
     from sqlalchemy import select, update
     result = await db.execute(
-        select(WorkspaceMember)
-        .where(WorkspaceMember.workspace_id == workspace_id)
-        .where(WorkspaceMember.user_id == current_user.id)
-        .where(WorkspaceMember.role.in_(["owner", "admin"]))
+        select(WorkspaceMemberModel)
+        .where(WorkspaceMemberModel.workspace_id == workspace_id)
+        .where(WorkspaceMemberModel.user_id == current_user.id)
+        .where(WorkspaceMemberModel.role.in_(["owner", "admin"]))
     )
     if not result.scalar_one_or_none():
         raise HTTPException(status_code=403, detail="Not authorized")
 
     await db.execute(
-        update(Workspace)
-        .where(Workspace.id == workspace_id)
+        update(WorkspaceModel)
+        .where(WorkspaceModel.id == workspace_id)
         .values(**request.model_dump(exclude_unset=True))
     )
     await db.flush()
@@ -135,15 +135,15 @@ async def delete_workspace(
     """Delete workspace."""
     from sqlalchemy import select, delete
     result = await db.execute(
-        select(WorkspaceMember)
-        .where(WorkspaceMember.workspace_id == workspace_id)
-        .where(WorkspaceMember.user_id == current_user.id)
-        .where(WorkspaceMember.role == "owner")
+        select(WorkspaceMemberModel)
+        .where(WorkspaceMemberModel.workspace_id == workspace_id)
+        .where(WorkspaceMemberModel.user_id == current_user.id)
+        .where(WorkspaceMemberModel.role == "owner")
     )
     if not result.scalar_one_or_none():
         raise HTTPException(status_code=403, detail="Only owner can delete workspace")
 
-    await db.execute(delete(Workspace).where(Workspace.id == workspace_id))
+    await db.execute(delete(WorkspaceModel).where(WorkspaceModel.id == workspace_id))
     await db.flush()
 
 
@@ -156,9 +156,9 @@ async def list_workspace_members(
     """List workspace members."""
     from sqlalchemy import select
     result = await db.execute(
-        select(WorkspaceMember)
-        .where(WorkspaceMember.workspace_id == workspace_id)
-        .join(User, WorkspaceMember.user_id == User.id)
+        select(WorkspaceMemberModel)
+        .where(WorkspaceMemberModel.workspace_id == workspace_id)
+        .join(User, WorkspaceMemberModel.user_id == User.id)
     )
     return list(result.scalars().all())
 
@@ -176,24 +176,24 @@ async def add_workspace_member(
     role = request["role"]
 
     result = await db.execute(
-        select(WorkspaceMember)
-        .where(WorkspaceMember.workspace_id == workspace_id)
-        .where(WorkspaceMember.user_id == current_user.id)
-        .where(WorkspaceMember.role.in_(["owner", "admin"]))
+        select(WorkspaceMemberModel)
+        .where(WorkspaceMemberModel.workspace_id == workspace_id)
+        .where(WorkspaceMemberModel.user_id == current_user.id)
+        .where(WorkspaceMemberModel.role.in_(["owner", "admin"]))
     )
     if not result.scalar_one_or_none():
         raise HTTPException(status_code=403, detail="Not authorized")
 
     # Check if already member
     existing = await db.execute(
-        select(WorkspaceMember)
-        .where(WorkspaceMember.workspace_id == workspace_id)
-        .where(WorkspaceMember.user_id == user_id)
+        select(WorkspaceMemberModel)
+        .where(WorkspaceMemberModel.workspace_id == workspace_id)
+        .where(WorkspaceMemberModel.user_id == user_id)
     )
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Already a member")
 
-    member = WorkspaceMember(
+    member = WorkspaceMemberModel(
         workspace_id=workspace_id,
         user_id=user_id,
         role=role,
@@ -217,10 +217,10 @@ async def update_workspace_member(
     role = request["role"]
 
     result = await db.execute(
-        select(WorkspaceMember)
-        .where(WorkspaceMember.workspace_id == workspace_id)
-        .where(WorkspaceMember.user_id == current_user.id)
-        .where(WorkspaceMember.role.in_(["owner", "admin"]))
+        select(WorkspaceMemberModel)
+        .where(WorkspaceMemberModel.workspace_id == workspace_id)
+        .where(WorkspaceMemberModel.user_id == current_user.id)
+        .where(WorkspaceMemberModel.role.in_(["owner", "admin"]))
     )
     if not result.scalar_one_or_none():
         raise HTTPException(status_code=403, detail="Not authorized")
@@ -229,9 +229,9 @@ async def update_workspace_member(
         raise HTTPException(status_code=400, detail="Cannot change own role")
 
     await db.execute(
-        update(WorkspaceMember)
-        .where(WorkspaceMember.workspace_id == workspace_id)
-        .where(WorkspaceMember.user_id == user_id)
+        update(WorkspaceMemberModel)
+        .where(WorkspaceMemberModel.workspace_id == workspace_id)
+        .where(WorkspaceMemberModel.user_id == user_id)
         .values(role=role)
     )
     await db.flush()
@@ -248,10 +248,10 @@ async def remove_workspace_member(
     """Remove workspace member."""
     from sqlalchemy import select, delete
     result = await db.execute(
-        select(WorkspaceMember)
-        .where(WorkspaceMember.workspace_id == workspace_id)
-        .where(WorkspaceMember.user_id == current_user.id)
-        .where(WorkspaceMember.role.in_(["owner", "admin"]))
+        select(WorkspaceMemberModel)
+        .where(WorkspaceMemberModel.workspace_id == workspace_id)
+        .where(WorkspaceMemberModel.user_id == current_user.id)
+        .where(WorkspaceMemberModel.role.in_(["owner", "admin"]))
     )
     if not result.scalar_one_or_none():
         raise HTTPException(status_code=403, detail="Not authorized")
@@ -260,9 +260,9 @@ async def remove_workspace_member(
         raise HTTPException(status_code=400, detail="Cannot remove self")
 
     await db.execute(
-        delete(WorkspaceMember)
-        .where(WorkspaceMember.workspace_id == workspace_id)
-        .where(WorkspaceMember.user_id == user_id)
+        delete(WorkspaceMemberModel)
+        .where(WorkspaceMemberModel.workspace_id == workspace_id)
+        .where(WorkspaceMemberModel.user_id == user_id)
     )
     await db.flush()
 
@@ -275,8 +275,8 @@ async def get_workspace_member(
 ) -> WorkspaceMemberSchema:
     from sqlalchemy import select
     result = await db.execute(
-        select(WorkspaceMember)
-        .where(WorkspaceMember.workspace_id == workspace_id)
-        .where(WorkspaceMember.user_id == user_id)
+        select(WorkspaceMemberModel)
+        .where(WorkspaceMemberModel.workspace_id == workspace_id)
+        .where(WorkspaceMemberModel.user_id == user_id)
     )
     return result.scalar_one()
