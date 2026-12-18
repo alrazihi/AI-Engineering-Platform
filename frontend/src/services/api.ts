@@ -178,6 +178,66 @@ class ApiService {
     return this.request('GET', `/projects/${projectId}/files/search`, undefined, params)
   }
 
+  // Indexing
+  async syncRepository(projectId: string, repositoryId: string): Promise<{ status: string; message: string }> {
+    return this.request('POST', `/indexing/projects/${projectId}/repositories/${repositoryId}/sync`)
+  }
+
+  async indexRepository(projectId: string, repositoryId: string): Promise<{ status: string; files_processed: number; symbols_extracted: number; errors: string[] }> {
+    return this.request('POST', `/indexing/projects/${projectId}/repositories/${repositoryId}/index`)
+  }
+
+  async listIndexedFiles(projectId: string, repositoryId?: string, path?: string, limit?: number): Promise<{ items: any[]; has_more: boolean }> {
+    const params: Record<string, any> = {}
+    if (repositoryId) params.repository_id = repositoryId
+    if (path) params.path = path
+    if (limit) params.limit = limit
+    return this.request('GET', `/indexing/projects/${projectId}/files`, undefined, params)
+  }
+
+  async searchSymbols(projectId: string, query: string, kind?: string, repositoryId?: string, limit?: number): Promise<{ items: any[] }> {
+    const params: Record<string, any> = { q: query }
+    if (kind) params.kind = kind
+    if (repositoryId) params.repository_id = repositoryId
+    if (limit) params.limit = limit
+    return this.request('GET', `/indexing/projects/${projectId}/symbols`, undefined, params)
+  }
+
+  async semanticSearch(projectId: string, query: string, repositoryId?: string, limit?: number): Promise<{ items: any[] }> {
+    const params: Record<string, any> = { query }
+    if (repositoryId) params.repository_id = repositoryId
+    if (limit) params.limit = limit
+    return this.request('POST', `/indexing/projects/${projectId}/search`, params)
+  }
+
+  async createIndexingJob(projectId: string, repositoryId?: string): Promise<{ job_id: string; status: string; job_type: string; repository_id: string | null }> {
+    const params: Record<string, any> = {}
+    if (repositoryId) params.repository_id = repositoryId
+    return this.request('POST', `/indexing/projects/${projectId}/index/jobs`, undefined, params)
+  }
+
+  async getIndexingJob(projectId: string, jobId: string): Promise<any> {
+    return this.request('GET', `/indexing/projects/${projectId}/index/jobs/${jobId}`)
+  }
+
+  async listIndexingJobs(projectId: string, limit?: number): Promise<{ items: any[] }> {
+    const params: Record<string, any> = {}
+    if (limit) params.limit = limit
+    return this.request('GET', `/indexing/projects/${projectId}/index/jobs`, undefined, params)
+  }
+
+  async cancelIndexingJob(projectId: string, jobId: string): Promise<{ status: string; message: string }> {
+    return this.request('POST', `/indexing/projects/${projectId}/index/jobs/${jobId}/cancel`)
+  }
+
+  async getProjectContext(projectId: string): Promise<any> {
+    return this.request('GET', `/indexing/projects/${projectId}/context`)
+  }
+
+  async upsertProjectContext(projectId: string, data: any): Promise<any> {
+    return this.request('POST', `/indexing/projects/${projectId}/context`, data)
+  }
+
   // File operations
   async renameFile(projectId: string, oldPath: string, newPath: string): Promise<{ old_path: string; new_path: string; message: string }> {
     return this.request('POST', `/projects/${projectId}/files/rename`, { old_path: oldPath, new_path: newPath })
