@@ -3,9 +3,10 @@ Authentication routes.
 """
 
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.middleware.rate_limit import RateLimiter
 
 from app.core.config import settings
 from app.db.database import get_db_session
@@ -29,6 +30,9 @@ from app.models.models import User
 
 router = APIRouter()
 
+# Strict rate limiter for login attempts: 5 per minute per IP
+login_rate_limiter = RateLimiter(rate=5, window_seconds=60, block_duration_seconds=900)
+
 
 @router.post("/register", response_model=UserSchema, status_code=status.HTTP_201_CREATED)
 async def register(
@@ -38,9 +42,9 @@ async def register(
     """Register a new user."""
     auth_service = AuthService(db)
     user = await auth_service.register(
-        email=request.email,
+        email=request_body.email,
         username=request.username,
-        password=request.password,
+        password=request_body.password,
         full_name=request.full_name,
     )
     return user
@@ -48,17 +52,27 @@ async def register(
 
 @router.post("/login", response_model=TokenResponse)
 async def login(
+    request: Request,
     response: Response,
-    request: LoginRequest,
+    request_body: LoginRequest,
     db: AsyncSession = Depends(get_db_session),
 ):
     """Login with email and password."""
+    # Strict rate limiting for login
+    client_ip = request.client.host if request.client else "unknown"
+    if not await login_rate_limiter.allow(client_ip):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many login attempts. Please try again later.",
+            headers={"Retry-After": "900"},
+        )
+
     auth_service = AuthService(db)
     tokens = await auth_service.login(
-        email=request.email,
-        password=request.password,
-        remember_me=request.remember_me,
-        mfa_code=request.mfa_code,
+        email=request_body.email,
+        password=request_body.password,
+        remember_me=request_body.remember_me,
+        mfa_code=request_body.mfa_code,
     )
     
     # Set refresh token cookie

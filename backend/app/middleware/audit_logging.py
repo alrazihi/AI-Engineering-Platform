@@ -7,14 +7,17 @@ Logs: method, path, client IP, user agent, response status, duration.
 
 import time
 import uuid
+import logging
 from typing import Optional
 
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.db.database import db
-from app.models.models import AuditLog, AuditAction, User
+from app.models.models import AuditLog, AuditAction
 from app.services.auth import decode_token
+
+logger = logging.getLogger(__name__)
 
 
 class AuditLoggingMiddleware(BaseHTTPMiddleware):
@@ -51,10 +54,9 @@ class AuditLoggingMiddleware(BaseHTTPMiddleware):
 
         duration_ms = int((time.monotonic() - start_time) * 1000)
 
-        # Write audit log entry
+        # Write audit log entry using async DB session
         try:
-            session = db.session()
-            async with session:
+            async with db.session() as session:
                 entry = AuditLog(
                     user_id=user_id,
                     action=AuditAction.API_REQUEST,
@@ -72,9 +74,8 @@ class AuditLoggingMiddleware(BaseHTTPMiddleware):
                     error_message=None if response.status_code < 400 else f"HTTP {response.status_code}",
                 )
                 session.add(entry)
-                await session.commit()
-        except Exception:
-            # Audit logging failure should not break the request
-            pass
+        except Exception as e:
+            # Audit logging failure should be logged but not break the request
+            logger.error(f"Failed to write audit log entry for {method} {path}: {e}")
 
         return response

@@ -3,6 +3,7 @@ API dependencies.
 """
 
 from typing import Optional
+from uuid import UUID
 from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,7 +11,7 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.db.database import get_db_session
-from app.models.models import User, UserSession
+from app.models.models import User, UserRole, UserSession, Project, ProjectMember, Workspace, WorkspaceMember
 from app.services.auth import decode_token, TokenPayload
 
 
@@ -64,7 +65,7 @@ async def get_current_superuser(
     current_user: User = Depends(get_current_user),
 ) -> User:
     """Get current superuser."""
-    if current_user.role != "super_admin":
+    if current_user.role != UserRole.SUPER_ADMIN.value:
         raise HTTPException(status_code=403, detail="Not enough permissions")
     return current_user
 
@@ -88,6 +89,31 @@ async def get_refresh_token(
         )
     
     return refresh_token
+
+
+async def _verify_project_access(
+    project_id: UUID,
+    current_user: User,
+    db: AsyncSession,
+) -> None:
+    """Verify the current user has access to the project."""
+    result = await db.execute(
+        select(ProjectMember)
+        .where(ProjectMember.project_id == project_id)
+        .where(ProjectMember.user_id == current_user.id)
+    )
+    if result.scalar_one_or_none():
+        return
+    result2 = await db.execute(
+        select(Project)
+        .where(Project.id == project_id)
+        .join(Workspace, Workspace.id == Project.workspace_id)
+        .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
+        .where(WorkspaceMember.user_id == current_user.id)
+    )
+    if result2.scalar_one_or_none():
+        return
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No access to this project")
 
 
 class PaginationParams:

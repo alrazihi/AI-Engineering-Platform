@@ -198,10 +198,22 @@ class AuthService:
                 valid_session = session
                 break
 
-        if not valid_session or valid_session.revoked_at or valid_session.expires_at < datetime.now(timezone.utc):
+        if not valid_session:
             raise ValueError("Invalid or expired refresh token")
 
-        # Revoke old session
+        # Token reuse detected: a revoked token was replayed.
+        # Revoke ALL sessions for this user to contain the compromise.
+        if valid_session.revoked_at:
+            for s in sessions:
+                if not s.revoked_at:
+                    s.revoked_at = datetime.now(timezone.utc)
+            await self.db.flush()
+            raise ValueError("Refresh token reuse detected - all sessions revoked")
+
+        if valid_session.expires_at < datetime.now(timezone.utc):
+            raise ValueError("Invalid or expired refresh token")
+
+        # Normal rotation: revoke old session
         valid_session.revoked_at = datetime.now(timezone.utc)
 
         # Create new tokens

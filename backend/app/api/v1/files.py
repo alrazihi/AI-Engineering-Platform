@@ -11,7 +11,7 @@ from typing import Optional, List
 import os
 
 from app.db.database import get_db_session
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, _verify_project_access
 from app.models.models import User, Project, Repository
 from app.core.config import settings
 
@@ -28,16 +28,7 @@ def _get_repo_path(project_id: UUID, repository_id: Optional[UUID] = None) -> Op
     repos_root = _get_project_root(project_id) / "repos"
     if not repos_root.exists():
         return None
-    
-    if repository_id:
-        result = select(Repository).where(Repository.id == repository_id)
-        # This would need db session - for now just use first repo
-        repos = list(repos_root.iterdir())
-        if repos:
-            return repos[0]
-        return None
-    
-    # Return first repository found
+
     repos = list(repos_root.iterdir())
     if repos:
         return repos[0]
@@ -58,6 +49,7 @@ async def get_file_tree(
     project = result.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     repo_path = _get_repo_path(project_id, repository_id)
     if not repo_path:
@@ -115,6 +107,7 @@ async def get_file_content(
     project = result.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     repo_path = _get_repo_path(project_id, repository_id)
     if not repo_path:
@@ -171,6 +164,7 @@ async def save_file_content(
     project = result.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     repo_path = _get_repo_path(project_id, repository_id)
     if not repo_path:
@@ -230,6 +224,7 @@ async def delete_file(
     project = result.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     repo_path = _get_repo_path(project_id, repository_id)
     if not repo_path:
@@ -270,6 +265,7 @@ async def rename_file(
     project = result.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     repo_path = _get_repo_path(project_id, repository_id)
     if not repo_path:
@@ -322,6 +318,7 @@ async def create_folder(
     project = result.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     repo_path = _get_repo_path(project_id, repository_id)
     if not repo_path:
@@ -361,6 +358,7 @@ async def search_files(
     project = result.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     repo_path = _get_repo_path(project_id, repository_id)
     if not repo_path:

@@ -12,7 +12,7 @@ from typing import Optional, AsyncGenerator
 import json
 
 from app.db.database import get_db_session
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, _verify_project_access
 from app.models.models import User, Project, AgentTask, AgentPlan, AgentExecution, AgentStep, AgentEvent
 from app.schemas.auth import AgentTask as AgentTaskSchema, AgentTaskCreate, AgentPlan as AgentPlanSchema, AgentPlanApprove, AgentExecution as AgentExecutionSchema, AgentStep as AgentStepSchema, ToolApprovalRequest
 from app.services.agents import AgentOrchestrator
@@ -35,6 +35,7 @@ async def create_agent_task(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     orchestrator = AgentOrchestrator(db)
     task = await orchestrator.create_task(
@@ -63,6 +64,7 @@ async def list_agent_tasks(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     stmt = select(AgentTask).where(AgentTask.project_id == project_id)
     if status:

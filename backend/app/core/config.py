@@ -60,6 +60,8 @@ class Settings(BaseSettings):
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 30
+    jwt_issuer: str = "ai-engineering-platform"
+    jwt_audience: str = "ai-engineering-platform"
     password_min_length: int = 12
     bcrypt_rounds: int = 12
 

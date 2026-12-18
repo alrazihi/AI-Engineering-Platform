@@ -8,7 +8,7 @@ from sqlalchemy import select
 from uuid import UUID
 
 from app.db.database import get_db_session
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, _verify_project_access
 from app.models.models import User, Project
 from app.schemas.auth import GitCommitRequest, GitPushRequest, GitPullRequest
 from app.services.git import GitService
@@ -27,6 +27,7 @@ async def get_git_status(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
     return service.get_status(project_id)
@@ -45,6 +46,7 @@ async def get_git_diff(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
     return service.get_diff(project_id, staged=staged, file_path=file)
@@ -62,6 +64,7 @@ async def create_commit(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
     result = service.commit(
@@ -90,6 +93,7 @@ async def push_commits(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
     result = service.push(
@@ -118,6 +122,7 @@ async def pull_changes(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
     result = service.pull(
@@ -144,6 +149,7 @@ async def list_branches(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
     return service.list_branches(project_id)
@@ -163,6 +169,7 @@ async def list_commits(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
     return service.list_commits(project_id, branch=branch, path=path, limit=limit)
@@ -180,6 +187,7 @@ async def stage_files(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
     result = service.stage_files(project_id, request.get("files", []))
@@ -202,6 +210,7 @@ async def unstage_files(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
     result = service.unstage_files(project_id, request.get("files", []))
@@ -225,6 +234,7 @@ async def checkout_branch(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
     result = service.checkout_branch(project_id, branch, create_new=create_new)
@@ -247,6 +257,7 @@ async def revert_commit(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
     result = service.revert_commit(project_id, request.get("sha"))

@@ -96,6 +96,7 @@ async def list_indexed_files(
     project = result.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     stmt = select(IndexedFile).join(Repository).where(Repository.project_id == project_id)
     
@@ -234,6 +235,7 @@ async def create_indexing_job(
     project = result.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     repo_id = None
     if repository_id:
@@ -305,6 +307,7 @@ async def list_indexing_jobs(
     project = result.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     stmt = select(IndexJob).where(IndexJob.project_id == project_id).order_by(
         IndexJob.created_at.desc()
@@ -430,6 +433,7 @@ async def upsert_project_context(
     project = result.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     existing_result = await db.execute(
         select(ProjectContext).where(ProjectContext.project_id == project_id)

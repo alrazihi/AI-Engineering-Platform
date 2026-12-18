@@ -15,7 +15,7 @@ import json
 import asyncio
 
 from app.db.database import get_db_session
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, _verify_project_access
 from app.models.models import User, Project, ExecutionEnvironment, TerminalSession, TerminalCommand
 from app.services.terminal import ExecutionEnvironmentService, TerminalService, connection_manager
 from app.schemas.auth import (
@@ -27,7 +27,39 @@ from app.schemas.auth import (
 router = APIRouter(prefix="/terminal", tags=["Terminal"])
 
 
-# ---------- Execution Environment routes ----------
+async def _verify_environment_access(
+    environment_id: UUID,
+    current_user: User,
+    db: AsyncSession,
+) -> ExecutionEnvironment:
+    result = await db.execute(
+        select(ExecutionEnvironment).where(ExecutionEnvironment.id == environment_id)
+    )
+    env = result.scalar_one_or_none()
+    if not env:
+        raise HTTPException(status_code=404, detail="Environment not found")
+    await _verify_project_access(env.project_id, current_user, db)
+    return env
+
+
+async def _verify_session_access(
+    session_id: UUID,
+    current_user: User,
+    db: AsyncSession,
+) -> TerminalSession:
+    result = await db.execute(
+        select(TerminalSession).where(TerminalSession.id == session_id)
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if session.user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No access to this session")
+    return session
+
+
+
+
 
 @router.get("/projects/{project_id}/environments")
 async def list_environments(
@@ -40,6 +72,7 @@ async def list_environments(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
 
     service = ExecutionEnvironmentService(db)
     envs = await service.list_environments(project_id)
@@ -70,6 +103,7 @@ async def create_environment(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
 
     service = ExecutionEnvironmentService(db)
     env = await service.create_environment(
@@ -96,10 +130,7 @@ async def get_environment(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Get execution environment details."""
-    service = ExecutionEnvironmentService(db)
-    env = await service.get_environment(environment_id)
-    if not env:
-        raise HTTPException(status_code=404, detail="Environment not found")
+    env = await _verify_environment_access(environment_id, current_user, db)
     return env
 
 
@@ -110,6 +141,7 @@ async def start_environment(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Start an execution environment."""
+    await _verify_environment_access(environment_id, current_user, db)
     service = ExecutionEnvironmentService(db)
     env = await service.start_environment(environment_id)
     return {"status": env.status, "container_id": env.container_id}
@@ -122,6 +154,7 @@ async def stop_environment(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Stop an execution environment."""
+    await _verify_environment_access(environment_id, current_user, db)
     service = ExecutionEnvironmentService(db)
     env = await service.stop_environment(environment_id)
     return {"status": env.status}
@@ -137,6 +170,7 @@ async def create_terminal_session(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Create a new terminal session."""
+    await _verify_environment_access(environment_id, current_user, db)
     service = TerminalService(db)
     session = await service.create_session(
         environment_id=environment_id,
@@ -156,6 +190,7 @@ async def list_terminal_sessions(
     db: AsyncSession = Depends(get_db_session),
 ):
     """List terminal sessions for an environment."""
+    await _verify_environment_access(environment_id, current_user, db)
     service = TerminalService(db)
     sessions = await service.list_sessions(environment_id)
     return [
@@ -179,10 +214,7 @@ async def get_terminal_session(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Get terminal session details."""
-    service = TerminalService(db)
-    session = await service.get_session(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
+    session = await _verify_session_access(session_id, current_user, db)
     return {
         "id": str(session.id),
         "name": session.name,
@@ -205,6 +237,7 @@ async def close_terminal_session(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Close a terminal session."""
+    await _verify_session_access(session_id, current_user, db)
     service = TerminalService(db)
     await service.close_session(session_id)
 
@@ -219,6 +252,7 @@ async def execute_command(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Execute a command in a terminal session."""
+    await _verify_session_access(session_id, current_user, db)
     service = TerminalService(db)
     cmd = await service.execute_command(
         session_id=session_id,
@@ -294,11 +328,14 @@ async def terminal_stream(
         await websocket.close(code=4001, reason="Unauthorized")
         return
     
-    # Verify session exists
+    # Verify session exists and belongs to the authenticated user
     tservice = TerminalService(db)
     session = await tservice.get_session(session_id)
     if not session:
         await websocket.close(code=4004, reason="Session not found")
+        return
+    if session.user_id != User.id:
+        await websocket.close(code=4003, reason="Forbidden")
         return
     
     # Get execution environment (no container_id requirement for local subprocess fallback)
@@ -393,6 +430,7 @@ async def resize_session(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
+    await _verify_session_access(session_id, current_user, db)
     service = TerminalService(db)
     success = await service.resize_session(session_id, cols, rows)
     if not success:
