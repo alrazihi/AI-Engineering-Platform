@@ -135,6 +135,10 @@ class AgentRole(str, enum.Enum):
     DEBUGGING = "debugging"
     CODE_REVIEW = "code_review"
     GENERAL = "general"
+    REPOSITORY_ANALYST = "repository_analyst"
+    FRONTEND_DEVELOPER = "frontend_developer"
+    BACKEND_DEVELOPER = "backend_developer"
+    SECURITY_REVIEWER = "security_reviewer"
 
 
 class ConversationRole(str, enum.Enum):
@@ -817,6 +821,12 @@ class AgentTask(UUIDMixin, TimestampMixin, Base):
         default=AgentRole.GENERAL,
         nullable=False,
     )
+    depends_on_task_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("agent_tasks.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     status: Mapped[AgentTaskStatus] = mapped_column(
         Enum(AgentTaskStatus, native_enum=False, values_callable=lambda x: [e.value for e in x]),
         default=AgentTaskStatus.PENDING,
@@ -835,6 +845,10 @@ class AgentTask(UUIDMixin, TimestampMixin, Base):
 
     project: Mapped[Project] = relationship(back_populates="agent_tasks")
     creator: Mapped[User] = relationship(back_populates="agent_tasks")
+    depends_on_task: Mapped[Optional["AgentTask"]] = relationship(
+        remote_side="AgentTask.id",
+        foreign_keys=[depends_on_task_id],
+    )
     plans: Mapped[list[AgentPlan]] = relationship(
         back_populates="task", cascade="all, delete-orphan"
     )
@@ -1247,6 +1261,115 @@ class ReviewComment(UUIDMixin, TimestampMixin, Base):
 
 
 # ============================================================================
+# Approval Policy Models
+# ============================================================================
+
+class ApprovalStatus(str, enum.Enum):
+    """Status of an approval request."""
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    EXPIRED = "expired"
+    CANCELLED = "cancelled"
+
+
+class ApprovalScope(str, enum.Enum):
+    """Scope of what requires approval."""
+    TOOL_CALL = "tool_call"
+    PLAN = "plan"
+    AGENT_ACTION = "agent_action"
+    CRITICAL_OPERATION = "critical_operation"
+
+
+class ApprovalRequest(UUIDMixin, TimestampMixin, Base):
+    """An approval request for an agent action requiring human/automated sign-off."""
+    __tablename__ = "approval_requests"
+
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("agent_tasks.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    execution_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("agent_executions.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    step_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("agent_steps.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    requester_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    scope: Mapped[ApprovalScope] = mapped_column(
+        Enum(ApprovalScope, native_enum=False, values_callable=lambda x: [e.value for e in x]),
+        nullable=False,
+    )
+    status: Mapped[ApprovalStatus] = mapped_column(
+        Enum(ApprovalStatus, native_enum=False, values_callable=lambda x: [e.value for e in x]),
+        default=ApprovalStatus.PENDING,
+        nullable=False,
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    action: Mapped[str] = mapped_column(String(255), nullable=False)  # e.g. "tool_call:write_file"
+    parameters: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    required_approvers: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    approver_ids: Mapped[list[uuid.UUID]] = mapped_column(JSON, default=list, nullable=False)
+    decision_made_by: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    decision_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    decision_feedback: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    approval_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+    task: Mapped[AgentTask] = relationship(foreign_keys=[task_id])
+    execution: Mapped[Optional[AgentExecution]] = relationship(foreign_keys=[execution_id])
+    step: Mapped[Optional[AgentStep]] = relationship(foreign_keys=[step_id])
+    requester: Mapped[User] = relationship(foreign_keys=[requester_id])
+    decisions: Mapped[list["ApprovalDecision"]] = relationship(
+        back_populates="request", cascade="all, delete-orphan"
+    )
+
+
+class ApprovalDecision(UUIDMixin, TimestampMixin, Base):
+    """An individual approval decision on an approval request."""
+    __tablename__ = "approval_decisions"
+
+    request_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("approval_requests.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    decider_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    status: Mapped[ApprovalStatus] = mapped_column(
+        Enum(ApprovalStatus, native_enum=False, values_callable=lambda x: [e.value for e in x]),
+        nullable=False,
+    )
+    feedback: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    approval_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+    request: Mapped[ApprovalRequest] = relationship(back_populates="decisions")
+    decider: Mapped[User] = relationship(foreign_keys=[decider_id])
+
+
+# ============================================================================
 # Provider Models
 # ============================================================================
 
@@ -1648,3 +1771,80 @@ class FileDependency(UUIDMixin, TimestampMixin, Base):
         Index("ix_file_dependencies_from", "repository_id", "from_file_id"),
         Index("ix_file_dependencies_to", "repository_id", "to_file_id"),
     )
+
+
+# ============================================================================
+# Agent Event Models (Phase 4: real-time orchestration events)
+# ============================================================================
+
+class AgentEventType(str, enum.Enum):
+    """Types of orchestration events."""
+    TASK_CREATED = "task_created"
+    TASK_UPDATED = "task_updated"
+    TASK_DELETED = "task_deleted"
+    PLAN_GENERATED = "plan_generated"
+    PLAN_APPROVED = "plan_approved"
+    PLAN_REJECTED = "plan_rejected"
+    AGENT_ASSIGNED = "agent_assigned"
+    AGENT_STARTED = "agent_started"
+    AGENT_COMPLETED = "agent_completed"
+    AGENT_BLOCKED = "agent_blocked"
+    AGENT_FAILED = "agent_failed"
+    AGENT_CANCELLED = "agent_cancelled"
+    TOOL_INVOKED = "tool_invoked"
+    TOOL_COMPLETED = "tool_completed"
+    TOOL_FAILED = "tool_failed"
+    TOOL_REJECTED = "tool_rejected"
+    APPROVAL_REQUIRED = "approval_required"
+    APPROVAL_GRANTED = "approval_granted"
+    APPROVAL_REJECTED = "approval_rejected"
+    TEST_STARTED = "test_started"
+    TEST_COMPLETED = "test_completed"
+    TEST_FAILED = "test_failed"
+    TASK_COMPLETED = "task_completed"
+    TASK_FAILED = "task_failed"
+    TASK_CANCELLED = "task_cancelled"
+    EXECUTION_STARTED = "execution_started"
+    EXECUTION_COMPLETED = "execution_completed"
+    EXECUTION_FAILED = "execution_failed"
+    EXECUTION_CANCELLED = "execution_cancelled"
+    CHECKPOINT_CREATED = "checkpoint_created"
+    CONFLICT_DETECTED = "conflict_detected"
+    REVIEW_COMPLETED = "review_completed"
+    REVIEW_FINDINGS = "review_findings"
+
+
+class AgentEvent(UUIDMixin, TimestampMixin, Base):
+    """Persistent audit of orchestration events."""
+    __tablename__ = "agent_events"
+
+    event_type: Mapped[AgentEventType] = mapped_column(
+        Enum(AgentEventType, native_enum=False, values_callable=lambda x: [e.value for e in x]),
+        nullable=False,
+        index=True,
+    )
+    entity_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    entity_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), nullable=True, index=True
+    )
+    entity_type_secondary: Mapped[Optional[str]] = mapped_column(
+        String(50), nullable=True
+    )
+    task_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        PG_UUID(as_uuid=True), nullable=True, index=True
+    )
+    data: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    sequence: Mapped[int] = mapped_column(Integer, default=0, nullable=False, index=True)
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serialize event for API output."""
+        return {
+            "id": str(self.id),
+            "event_type": self.event_type.value if hasattr(self.event_type, "value") else str(self.event_type),
+            "entity_type": self.entity_type,
+            "entity_id": str(self.entity_id) if self.entity_id else None,
+            "task_id": str(self.task_id) if self.task_id else None,
+            "data": self.data,
+            "sequence": self.sequence,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }

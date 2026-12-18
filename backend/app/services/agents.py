@@ -5,6 +5,7 @@ Autonomous agent orchestration and task planning.
 import json
 import subprocess
 import uuid
+import asyncio
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -19,10 +20,12 @@ from sqlalchemy import select, update
 from app.models.models import (
     AgentTask, AgentPlan, AgentExecution, AgentStep, AgentToolCall,
     Project, User, Repository, IndexedFile, CodeSymbol, Conversation, Message,
-    AgentRole
+    AgentRole, AgentEventType, ApprovalStatus, ApprovalScope, ApprovalRequest, ApprovalDecision,
+    AgentTaskStatus,
 )
 from app.services.assistant import AssistantService, ChatCompletionRequest, ChatMessage, ToolDefinition
 from app.services.indexing import IndexingService, DependencyAnalyzer
+from app.services.events import AgentEventBus
 from app.core.config import settings
 
 
@@ -542,10 +545,36 @@ You think at the review level:
 - Approve or request changes with clear rationale
 When planning, your steps should focus on: file review, checklist evaluation, feedback generation.
 """,
+    AgentRole.REPOSITORY_ANALYST: """
+    You are a Repository Analyst Agent. Your role is to investigate source code and provide evidence-backed findings:
+    - Inspect source files, trace function relationships, and analyze dependencies
+    - Identify relevant APIs and existing implementations using the repository indexing and search tools
+    - Understand database models and file dependency graphs
+    - Provide findings with concrete file paths, line references, and supporting evidence
+    """,
+    AgentRole.FRONTEND_DEVELOPER: """
+    You are a Frontend Developer Agent. Your role is to implement UI changes and frontend integration:
+    - Implement React components following existing frontend patterns and conventions
+    - Modify UI while preserving accessibility (semantic markup, keyboard navigation, ARIA)
+    - Implement frontend-backend integration using the available API tools
+    - Add frontend tests for new or modified behavior
+    """,
+    AgentRole.BACKEND_DEVELOPER: """
+    You are a Backend Developer Agent. Your role is to implement backend code:
+    - Implement APIs following existing patterns, schemas, and business logic
+    - Modify database models and create migrations when needed
+    - Add backend tests for new or modified behavior
+    """,
+    AgentRole.SECURITY_REVIEWER: """
+    You are a Security Reviewer Agent. Your role is to review security aspects:
+    - Review authentication, authorization, and data access patterns
+    - Check input validation and secrets handling
+    - Examine execution permissions and command allowlisting
+    - Identify vulnerabilities with concrete file/line references
+    """,
     AgentRole.GENERAL: """
-You are a General Purpose Agent. You can handle a variety of tasks by adapting your approach.
-You plan and execute steps using the available tools to accomplish the given task.
-""",
+    You are a General Purpose Agent. You can handle a variety of tasks by adapting your approach.
+    """,
 }
 
 
@@ -654,16 +683,64 @@ Return as JSON array of steps with: step_number, name, description, tool, parame
 # Execution Agent
 # ============================================================================
 
+import asyncio
+
 class ExecutionAgent:
     """Agent that executes planned steps with workspace isolation, checkpoints, and retries."""
     
     MAX_ATTEMPTS = 3
+    MAX_TOKENS_PER_TASK = 1_000_000
+    MAX_COST_PER_TASK = 10.0
     
-    def __init__(self, db: AsyncSession):
+    # Class-level locks to prevent concurrent execution of the same task
+    _execution_locks: Dict[UUID, asyncio.Lock] = {}
+    _approval_events: Dict[UUID, asyncio.Event] = {}
+
+    def __init__(self, db: AsyncSession, event_bus: Optional["AgentEventBus"] = None):
         self.db = db
+        self.event_bus = event_bus
         self.tool_executor = None
         self.workspace_manager = WorkspaceManager()
-    
+
+    @staticmethod
+    def _get_approval_event(step_id: UUID) -> asyncio.Event:
+        """Get or create an approval event for a step."""
+        if step_id not in ExecutionAgent._approval_events:
+            ExecutionAgent._approval_events[step_id] = asyncio.Event()
+        return ExecutionAgent._approval_events[step_id]
+
+    @staticmethod
+    def _clear_approval_event(step_id: UUID) -> None:
+        """Clear an approval event after use to prevent memory leaks."""
+        if step_id in ExecutionAgent._approval_events:
+            del ExecutionAgent._approval_events[step_id]
+
+    async def _check_resource_limits(self, task_id: UUID) -> tuple[bool, Optional[str]]:
+        """Check if task has exceeded token or cost limits.
+        
+        Returns:
+            Tuple of (within_limits, reason). If within_limits is False,
+            reason describes which limit was exceeded.
+        """
+        try:
+            result = await self.db.execute(
+                select(AgentTask.total_tokens, AgentTask.total_cost)
+                .where(AgentTask.id == task_id)
+            )
+            row = result.first()
+            if row is None:
+                return True, None
+            total_tokens, total_cost = row
+        except (TypeError, ValueError):
+            # Row structure unexpected; assume within limits to avoid breaking
+            return True, None
+        
+        if (total_tokens or 0) >= self.MAX_TOKENS_PER_TASK:
+            return False, f"Token limit exceeded: {total_tokens} >= {self.MAX_TOKENS_PER_TASK}"
+        if (total_cost or 0) >= self.MAX_COST_PER_TASK:
+            return False, f"Cost limit exceeded: ${total_cost:.2f} >= ${self.MAX_COST_PER_TASK:.2f}"
+        return True, None
+
     async def execute(self, execution: AgentExecution, plan: AgentPlan) -> AsyncGenerator[Dict[str, Any], None]:
         """Execute a plan step by step with isolated workspace and checkpoints."""
         # Create or get isolated workspace for this execution
@@ -685,6 +762,19 @@ class ExecutionAgent:
                 yield {"type": "execution_cancelled", "reason": "Execution cancelled by user"}
                 return
             
+            # Check resource limits (token/cost budgets)
+            within_limits, reason = await self._check_resource_limits(execution.task_id)
+            if not within_limits:
+                execution.status = "failed"
+                execution.error = f"Resource limit exceeded: {reason}"
+                await self.db.flush()
+                yield {
+                    "type": "execution_failed",
+                    "error": f"Resource limit exceeded: {reason}",
+                    "resource_limit": True,
+                }
+                return
+            
             # Create/update step record
             step = await self._get_or_create_step(execution, step_def, step_number)
             
@@ -694,14 +784,52 @@ class ExecutionAgent:
                 execution.status = "waiting_approval"
                 await self.db.flush()
                 
+                # Create ApprovalRequest for this step
+                user_id: Optional[uuid.UUID] = None
+                if step.task and step.task.creator_id:
+                    user_id = step.task.creator_id
+                elif step.execution and step.execution.task and step.execution.task.creator_id:
+                    user_id = step.execution.task.creator_id
+                
+                if user_id is not None:
+                    approval_req = ApprovalRequest(
+                        task_id=step.task_id,
+                        execution_id=execution.id if execution else None,
+                        step_id=step.id,
+                        requester_id=user_id,
+                        scope=ApprovalScope.TOOL_CALL,
+                        status=ApprovalStatus.PENDING,
+                        title=f"Approve tool call: {step.tool}",
+                        description=step.name or "",
+                        action=f"tool_call:{step.tool}",
+                        parameters=step.parameters or {},
+                    )
+                    self.db.add(approval_req)
+                    await self.db.flush()
+                    await self.event_bus.emit(
+                        event_type=AgentEventType.APPROVAL_REQUIRED,
+                        data={"step_id": step.step_number, "tool": step.tool},
+                        entity_type="approval_request",
+                        entity_id=approval_req.id,
+                        task_id=step.task_id,
+                        broadcast_scope=f"task:{step.task_id}",
+                    )
+                
                 yield {
                     "type": "approval_required",
                     "step": step_number,
                     "tool": step.tool,
                     "parameters": step.parameters,
                 }
-                # Wait for approval (would be triggered by API)
-                continue
+                # Wait for approval
+                approval_event = ExecutionAgent._get_approval_event(step.id)
+                await approval_event.wait()
+                # Clear the event to free memory
+                ExecutionAgent._clear_approval_event(step.id)
+                # If step was rejected, skip execution and continue to next step
+                if step.status == "failed":
+                    continue
+                # Fall through to execute the step
             
             # Execute step with retry logic
             while (step.attempt or 0) <= self.MAX_ATTEMPTS:
@@ -724,6 +852,17 @@ class ExecutionAgent:
                     "attempt": step.attempt,
                 }
                 
+                # Emit tool invoked event
+                if self.event_bus:
+                    await self.event_bus.emit(
+                        event_type=AgentEventType.TOOL_INVOKED,
+                        data={"tool": step.tool, "parameters": step.parameters, "step_number": step_number, "attempt": step.attempt},
+                        entity_type="step",
+                        entity_id=step.id,
+                        task_id=step.task_id,
+                        broadcast_scope=f"task:{step.task_id}",
+                    )
+                
                 try:
                     result = await self.tool_executor.execute(step.tool, step.parameters)
                     
@@ -732,6 +871,17 @@ class ExecutionAgent:
                         step.status = "failed"
                         step.completed_at = datetime.now(timezone.utc)
                         await self.db.flush()
+                        
+                        # Emit tool failed event
+                        if self.event_bus:
+                            await self.event_bus.emit(
+                                event_type=AgentEventType.TOOL_FAILED,
+                                data={"tool": step.tool, "error": result["error"], "step_number": step_number, "attempt": step.attempt},
+                                entity_type="step",
+                                entity_id=step.id,
+                                task_id=step.task_id,
+                                broadcast_scope=f"task:{step.task_id}",
+                            )
                         
                         yield {
                             "type": "step_failed",
@@ -767,6 +917,17 @@ class ExecutionAgent:
                         step.completed_at = datetime.now(timezone.utc)
                         await self.db.flush()
                         
+                        # Emit tool completed event
+                        if self.event_bus:
+                            await self.event_bus.emit(
+                                event_type=AgentEventType.TOOL_COMPLETED,
+                                data={"tool": step.tool, "result": result, "step_number": step_number, "attempt": step.attempt},
+                                entity_type="step",
+                                entity_id=step.id,
+                                task_id=step.task_id,
+                                broadcast_scope=f"task:{step.task_id}",
+                            )
+                        
                         # Create checkpoint after successful step
                         await self._create_checkpoint(execution, step_number, result)
                         
@@ -783,6 +944,17 @@ class ExecutionAgent:
                     step.error = str(e)
                     step.completed_at = datetime.now(timezone.utc)
                     await self.db.flush()
+                    
+                    # Emit tool failed event
+                    if self.event_bus:
+                        await self.event_bus.emit(
+                            event_type=AgentEventType.TOOL_FAILED,
+                            data={"tool": step.tool, "error": str(e), "step_number": step_number, "attempt": step.attempt},
+                            entity_type="step",
+                            entity_id=step.id,
+                            task_id=step.task_id,
+                            broadcast_scope=f"task:{step.task_id}",
+                        )
                     
                     yield {
                         "type": "step_failed",
@@ -881,11 +1053,98 @@ class ExecutionAgent:
 
 class AgentOrchestrator:
     """Main orchestrator for agent tasks."""
-    
-    def __init__(self, db: AsyncSession):
+
+    @staticmethod
+    def _get_execution_lock(task_id: UUID) -> asyncio.Lock:
+        """Get or create an execution lock for a task."""
+        if task_id not in ExecutionAgent._execution_locks:
+            ExecutionAgent._execution_locks[task_id] = asyncio.Lock()
+        return ExecutionAgent._execution_locks[task_id]
+
+    def __init__(self, db: AsyncSession, event_bus: Optional["AgentEventBus"] = None):
         self.db = db
+        self.event_bus = event_bus or AgentEventBus(db)
         self.planning_agent = PlanningAgent(db)
-        self.execution_agent = ExecutionAgent(db)
+        self.execution_agent = ExecutionAgent(db, event_bus=self.event_bus)
+        self._execution_semaphore = asyncio.Semaphore(3)  # Max 3 concurrent executions
+
+    async def _get_ready_task_ids(self, all_task_ids: List[UUID]) -> List[UUID]:
+        """Get task IDs whose dependencies are all satisfied (dependency completed or no dependency)."""
+        ready_ids = []
+        for task_id in all_task_ids:
+            # Check if task has a dependency
+            result = await self.db.execute(
+                select(AgentTask.depends_on_task_id).where(AgentTask.id == task_id)
+            )
+            depends_on = result.scalar_one_or_none()
+            
+            if depends_on is None:
+                # No dependency, always ready
+                ready_ids.append(task_id)
+            else:
+                # Check if dependency task is completed
+                result2 = await self.db.execute(
+                    select(AgentTask.status).where(AgentTask.id == depends_on)
+                )
+                dep_status = result2.scalar_one_or_none()
+                if dep_status == AgentTaskStatus.COMPLETED:
+                    ready_ids.append(task_id)
+        return ready_ids
+
+    async def _mark_task_started(self, task_id: UUID) -> None:
+        """Mark a task as running."""
+        result = await self.db.execute(select(AgentTask).where(AgentTask.id == task_id))
+        task = result.scalar_one()
+        task.status = AgentTaskStatus.RUNNING
+        task.started_at = datetime.now(timezone.utc)
+        await self.db.flush()
+
+    async def _mark_task_completed(self, task_id: UUID) -> None:
+        """Mark a task as completed."""
+        result = await self.db.execute(select(AgentTask).where(AgentTask.id == task_id))
+        task = result.scalar_one()
+        task.status = AgentTaskStatus.COMPLETED
+        task.completed_at = datetime.now(timezone.utc)
+        await self.db.flush()
+
+    async def schedule_and_execute(self, task_ids: List[UUID]) -> None:
+        """Execute multiple tasks respecting dependencies and concurrency limits.
+
+        Tasks with no dependencies run in parallel (limited by concurrency limit).
+        Tasks with dependencies run after their dependency completes.
+        """
+        remaining = set(task_ids)
+        completed = set()
+        running = set()
+
+        while remaining or running:
+            # Find ready tasks (dependencies met, not yet started)
+            ready = await self._get_ready_task_ids(list(remaining))
+            to_start = [t for t in ready if t not in running]
+
+            # Start tasks up to concurrency limit
+            while to_start and len(running) < self._execution_semaphore._value:
+                tid = to_start.pop(0)
+                remaining.discard(tid)
+                running.add(tid)
+
+                async def _run(task_id: UUID):
+                    async with self._execution_semaphore:
+                        await self.execute_task(task_id)
+                    running.discard(task_id)
+                    completed.add(task_id)
+
+                asyncio.create_task(_run(tid))
+
+            if not running:
+                break
+
+            await asyncio.sleep(0.3)
+
+        # Wait for all running tasks to finish
+        await asyncio.gather(*[
+            self.execute_task(tid) for tid in running
+        ])
     
     async def create_task(
         self,
@@ -912,6 +1171,16 @@ class AgentOrchestrator:
         )
         self.db.add(task)
         await self.db.flush()
+        
+        # Emit task created event
+        await self.event_bus.emit(
+            event_type=AgentEventType.TASK_CREATED,
+            data={"title": task.title, "task_type": task.task_type, "agent_role": task.agent_role.value},
+            entity_type="task",
+            entity_id=task.id,
+            task_id=task.id,
+            broadcast_scope=f"task:{task.id}",
+        )
         return task
     
     async def plan_task(self, task_id: UUID) -> AgentPlan:
@@ -924,6 +1193,16 @@ class AgentOrchestrator:
         task.status = "planning"
         await self.db.flush()
         
+        # Emit planning started event
+        await self.event_bus.emit(
+            event_type=AgentEventType.TASK_UPDATED,
+            data={"status": task.status, "task_title": task.title},
+            entity_type="task",
+            entity_id=task.id,
+            task_id=task.id,
+            broadcast_scope=f"task:{task.id}",
+        )
+        
         # Configure the planning agent with the task's role (default to GENERAL)
         self.planning_agent.role = task.agent_role or AgentRole.GENERAL
         
@@ -931,6 +1210,17 @@ class AgentOrchestrator:
         
         task.status = "planned"
         await self.db.flush()
+        
+        # Emit plan generated event
+        await self.event_bus.emit(
+            event_type=AgentEventType.PLAN_GENERATED,
+            data={"plan_version": plan.version, "steps_count": len(plan.steps)},
+            entity_type="plan",
+            entity_id=plan.id,
+            task_id=task.id,
+            broadcast_scope=f"task:{task.id}",
+        )
+        
         return plan
     
     async def approve_plan(self, task_id: UUID, approved: bool, feedback: Optional[str] = None) -> AgentPlan:
@@ -956,6 +1246,17 @@ class AgentOrchestrator:
             task.status = "planning"  # Will re-plan
         
         await self.db.flush()
+        
+        # Emit plan approval event
+        await self.event_bus.emit(
+            event_type=AgentEventType.PLAN_APPROVED if approved else AgentEventType.PLAN_REJECTED,
+            data={"approved": approved, "feedback": feedback, "plan_version": plan.version},
+            entity_type="plan",
+            entity_id=plan.id,
+            task_id=task.id,
+            broadcast_scope=f"task:{task.id}",
+        )
+        
         return plan
     
     async def execute_task(self, task_id: UUID) -> AsyncGenerator[Dict[str, Any], None]:
@@ -972,29 +1273,61 @@ class AgentOrchestrator:
         if not plan:
             raise ValueError("No approved plan")
         
-        # Create execution record
-        execution = AgentExecution(
-            task_id=task_id,
-            plan_id=plan.id,
-            status="running",
-            current_step=0,
-            total_steps=len(plan.steps),
-        )
-        self.db.add(execution)
-        await self.db.flush()
+        # Acquire execution lock to prevent concurrent execution of the same task
+        lock = self._get_execution_lock(task_id)
+        await lock.acquire()
         
-        task.status = "running"
-        task.started_at = datetime.now(timezone.utc)
-        await self.db.flush()
-        
-        async for event in self.execution_agent.execute(execution, plan):
-            yield event
-        
-        # Final status
-        if execution.status == "completed":
-            task.status = "completed"
-            task.completed_at = datetime.now(timezone.utc)
-        await self.db.flush()
+        try:
+            # Create execution record
+            execution = AgentExecution(
+                task_id=task_id,
+                plan_id=plan.id,
+                status="running",
+                current_step=0,
+                total_steps=len(plan.steps),
+            )
+            self.db.add(execution)
+            await self.db.flush()
+            
+            task.status = "running"
+            task.started_at = datetime.now(timezone.utc)
+            await self.db.flush()
+            
+            # Emit execution started event
+            await self.event_bus.emit(
+                event_type=AgentEventType.EXECUTION_STARTED,
+                data={"total_steps": len(plan.steps)},
+                entity_type="execution",
+                entity_id=execution.id,
+                task_id=task_id,
+                broadcast_scope=f"task:{task_id}",
+            )
+            
+            async for event in self.execution_agent.execute(execution, plan):
+                yield event
+            
+            # Final status
+            if execution.status == "completed":
+                task.status = "completed"
+                task.completed_at = datetime.now(timezone.utc)
+            elif execution.status == "failed":
+                task.status = "failed"
+                task.error = execution.error
+            elif execution.status == "cancelled":
+                task.status = "cancelled"
+            await self.db.flush()
+            
+            # Emit final task event
+            await self.event_bus.emit(
+                event_type=AgentEventType.TASK_COMPLETED if execution.status == "completed" else AgentEventType.TASK_FAILED if execution.status == "failed" else AgentEventType.TASK_CANCELLED,
+                data={"status": execution.status, "error": execution.error},
+                entity_type="task",
+                entity_id=task.id,
+                task_id=task_id,
+                broadcast_scope=f"task:{task_id}",
+            )
+        finally:
+            lock.release()
     
     async def retry_step(self, execution_id: UUID, step_id: UUID) -> AgentStep:
         """Retry a failed step by resetting its status and attempt counter."""
@@ -1046,6 +1379,16 @@ class AgentOrchestrator:
             execution.completed_at = datetime.now(timezone.utc)
             await self.db.flush()
             
+            # Emit cancellation event
+            await self.event_bus.emit(
+                event_type=AgentEventType.EXECUTION_CANCELLED,
+                data={"reason": "Cancelled by user"},
+                entity_type="execution",
+                entity_id=execution.id,
+                task_id=execution.task_id,
+                broadcast_scope=f"task:{execution.task_id}",
+            )
+            
             # Also cancel the task
             task = await self.db.execute(
                 select(AgentTask).where(AgentTask.id == execution.task_id)
@@ -1058,25 +1401,91 @@ class AgentOrchestrator:
         
         return execution
     
-    async def approve_tool_call(self, execution_id: UUID, step_id: UUID, approved: bool) -> AgentStep:
+    async def approve_tool_call(self, step_id: UUID, approved: bool, feedback: Optional[str] = None) -> AgentStep:
         """Approve or reject a tool call requiring approval."""
         step = await self.db.execute(
-            select(AgentStep)
-            .where(AgentStep.id == step_id)
-            .where(AgentStep.execution_id == execution_id)
+            select(AgentStep).where(AgentStep.id == step_id)
         )
         step = step.scalar_one_or_none()
         if not step:
             raise ValueError("Step not found")
         
+        execution_id = step.execution_id
+        
+        # Find or create an approval request for this step
+        # Derive user_id from task or execution
+        user_id: Optional[uuid.UUID] = None
+        if step.task and step.task.creator_id:
+            user_id = step.task.creator_id
+        elif step.execution and step.execution.task and step.execution.task.creator_id:
+            user_id = step.execution.task.creator_id
+        
+        if not user_id:
+            raise ValueError("Cannot determine user for approval decision")
+        
+        approval_request = await self.db.execute(
+            select(ApprovalRequest).where(
+                ApprovalRequest.step_id == step_id,
+                ApprovalRequest.status == ApprovalStatus.PENDING,
+            )
+        )
+        approval_request = approval_request.scalar_one_or_none()
+        
+        if not approval_request:
+            approval_request = ApprovalRequest(
+                task_id=step.task_id,
+                execution_id=execution_id,
+                step_id=step.id,
+                requester_id=user_id,
+                scope=ApprovalScope.TOOL_CALL,
+                status=ApprovalStatus.PENDING,
+                title=f"Approve tool call: {step.tool}",
+                description=step.name or "",
+                action=f"tool_call:{step.tool}",
+                parameters=step.parameters or {},
+            )
+            self.db.add(approval_request)
+            await self.db.flush()
+        
+        # Create decision
+        decision = ApprovalDecision(
+            request_id=approval_request.id,
+            decider_id=user_id,
+            status=ApprovalStatus.APPROVED if approved else ApprovalStatus.REJECTED,
+            feedback=feedback,
+        )
+        self.db.add(decision)
+        await self.db.flush()
+        
+        # Update approval request
+        approval_request.status = ApprovalStatus.APPROVED if approved else ApprovalStatus.REJECTED
+        approval_request.decision_made_by = user_id
+        approval_request.decision_at = datetime.now(timezone.utc)
+        approval_request.decision_feedback = feedback
+        await self.db.flush()
+        
+        # Update step status based on decision
         if approved:
             step.status = "running"
             step.approved_at = datetime.now(timezone.utc)
         else:
             step.status = "failed"
-            step.error = "Tool call rejected by user"
+            step.error = feedback or "Tool call rejected by user"
         
         await self.db.flush()
+        
+        ExecutionAgent._get_approval_event(step.id).set()
+        
+        # Emit tool call approval event
+        await self.event_bus.emit(
+            event_type=AgentEventType.APPROVAL_GRANTED if approved else AgentEventType.APPROVAL_REJECTED,
+            data={"step_id": str(step.id), "tool": step.tool, "approved": approved},
+            entity_type="step",
+            entity_id=step.id,
+            task_id=step.task_id,
+            broadcast_scope=f"task:{step.task_id}",
+        )
+        
         return step
     
     async def get_checkpoints(self, execution_id: UUID):

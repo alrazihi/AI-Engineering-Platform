@@ -239,7 +239,6 @@ class AgentStep(AgentStepBase):
 
 
 class ToolApprovalRequest(BaseModel):
-    tool_call_id: UUID
     approved: bool
     feedback: Optional[str] = None
 
