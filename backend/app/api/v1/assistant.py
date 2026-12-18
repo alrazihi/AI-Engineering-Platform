@@ -11,7 +11,7 @@ from typing import Optional, AsyncGenerator
 import json
 
 from app.db.database import get_db_session
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, _verify_project_access
 from app.models.models import User, Project, Conversation, Message
 from app.schemas.auth import Conversation as ConversationSchema, ConversationCreate, ConversationUpdate, Message as MessageSchema, ChatRequest, ChatResponse
 from app.services.assistant import AssistantService, ContextRetriever
@@ -32,6 +32,7 @@ async def chat_with_assistant(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     assistant = AssistantService(db)
     
@@ -101,6 +102,7 @@ async def list_conversations(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     stmt = select(Conversation).where(
         Conversation.project_id == project_id,
@@ -141,6 +143,7 @@ async def create_conversation(
     project = project.scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    await _verify_project_access(project_id, current_user, db)
     
     conversation = Conversation(
         project_id=project_id,
