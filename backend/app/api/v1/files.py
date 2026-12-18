@@ -94,6 +94,7 @@ async def get_file_tree(
                     item["children"] = build_tree(entry, rel)
                 items.append(item)
         except PermissionError:
+            # Skip directories we cannot access (security: don't expose path info)
             pass
         return items
     
@@ -314,6 +315,7 @@ async def search_files(
                             if len(matched_lines) >= 5:  # Limit matches per file
                                 break
                 except (UnicodeDecodeError, PermissionError):
+                    # Skip files that cannot be decoded (binary files, permissions)
                     pass
             
             if filename_match or content_match:

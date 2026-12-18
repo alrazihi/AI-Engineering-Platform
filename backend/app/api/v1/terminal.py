@@ -306,15 +306,14 @@ async def terminal_stream(
             )
         except Exception:
             pass
-        connection_manager.disconnect(str(session_id), websocket)
-    except WebSocketDisconnect:
-        pass
-    except Exception as e:
         try:
-            await websocket.send_json({"type": "error", "message": str(e)})
+            connection_manager.disconnect(str(session_id), websocket)
         except Exception:
             pass
-        await websocket.close()
+        try:
+            await websocket.close()
+        except Exception:
+            pass
 
 
 # ---------- Session resize ----------

@@ -20,6 +20,7 @@ from app.schemas.auth import (
     MFASetupResponse,
     MFAVerifyRequest,
     OAuth2AuthorizeResponse,
+    User as UserSchema,
 )
 from app.services.auth import AuthService
 from app.services.users import UserService
@@ -29,7 +30,7 @@ from app.models.models import User
 router = APIRouter()
 
 
-@router.post("/register", response_model=User, status_code=status.HTTP_201_CREATED)
+@router.post("/register", response_model=UserSchema, status_code=status.HTTP_201_CREATED)
 async def register(
     request: RegisterRequest,
     db: AsyncSession = Depends(get_db_session),

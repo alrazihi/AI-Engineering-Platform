@@ -2,6 +2,7 @@
 Authentication schemas.
 """
 
+import enum
 from datetime import datetime
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, EmailStr, Field, ConfigDict
@@ -395,3 +396,270 @@ class ReviewComment(BaseModel):
     parent_id: Optional[UUID] = None
     suggestion: Optional[str] = None
     created_at: datetime
+
+
+# Workspace Schemas
+class WorkspaceBase(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    slug: str = Field(..., min_length=1, max_length=100)
+    description: Optional[str] = Field(None, max_length=1000)
+    settings: Dict[str, Any] = {}
+
+
+class WorkspaceCreate(WorkspaceBase):
+    organization_id: UUID
+
+
+class WorkspaceUpdate(BaseModel):
+    name: Optional[str] = Field(None, max_length=255)
+    slug: Optional[str] = Field(None, min_length=1, max_length=100)
+    description: Optional[str] = Field(None, max_length=1000)
+    settings: Optional[Dict[str, Any]] = None
+
+
+class Workspace(WorkspaceBase):
+    id: UUID
+    organization_id: UUID
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class WorkspaceMemberBase(BaseModel):
+    role: str
+
+
+class WorkspaceMemberCreate(WorkspaceMemberBase):
+    user_id: UUID
+
+
+class WorkspaceMember(WorkspaceMemberBase):
+    id: UUID
+    workspace_id: UUID
+    user_id: UUID
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+# Organization Schemas
+class OrganizationRole(str, enum.Enum):
+    owner = "owner"
+    admin = "admin"
+    member = "member"
+
+
+class OrganizationBase(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    slug: str = Field(..., min_length=1, max_length=100)
+    description: Optional[str] = Field(None, max_length=1000)
+    avatar_url: Optional[str] = Field(None, max_length=500)
+    settings: Dict[str, Any] = {}
+
+
+class OrganizationCreate(OrganizationBase):
+    billing_email: Optional[str] = Field(None, max_length=255)
+    billing_plan: str = Field(default="free", max_length=50)
+    billing_status: str = Field(default="active", max_length=50)
+
+
+class OrganizationUpdate(BaseModel):
+    name: Optional[str] = Field(None, max_length=255)
+    slug: Optional[str] = Field(None, min_length=1, max_length=100)
+    description: Optional[str] = Field(None, max_length=1000)
+    avatar_url: Optional[str] = Field(None, max_length=500)
+    settings: Optional[Dict[str, Any]] = None
+
+
+class Organization(OrganizationBase):
+    id: UUID
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class OrganizationMemberBase(BaseModel):
+    role: OrganizationRole
+
+
+class OrganizationMemberCreate(OrganizationMemberBase):
+    user_id: UUID
+
+
+class OrganizationMember(OrganizationMemberBase):
+    id: UUID
+    organization_id: UUID
+    user_id: UUID
+    invited_by_id: Optional[UUID] = None
+    invited_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class OrganizationMemberInvite(BaseModel):
+    email: EmailStr
+    role: OrganizationRole = OrganizationRole.member
+    message: Optional[str] = None
+
+
+class OrganizationMemberUpdate(BaseModel):
+    role: OrganizationRole
+
+
+# Project Schemas
+class ProjectBase(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    slug: str = Field(..., min_length=1, max_length=100)
+    description: Optional[str] = Field(None, max_length=1000)
+    language: Optional[str] = Field(None, max_length=50)
+    framework: Optional[str] = Field(None, max_length=100)
+
+
+class ProjectCreate(ProjectBase):
+    workspace_id: UUID
+
+
+class ProjectUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=255)
+    slug: Optional[str] = Field(None, min_length=1, max_length=100)
+    description: Optional[str] = Field(None, max_length=1000)
+    language: Optional[str] = Field(None, max_length=50)
+    framework: Optional[str] = Field(None, max_length=100)
+
+
+class Project(ProjectBase):
+    id: UUID
+    workspace_id: UUID
+    is_archived: bool = False
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ProjectMemberBase(BaseModel):
+    role: str
+
+
+class ProjectMemberAdd(ProjectMemberBase):
+    user_id: UUID
+
+
+class ProjectMember(ProjectMemberBase):
+    id: UUID
+    project_id: UUID
+    user_id: UUID
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ProjectMemberUpdate(BaseModel):
+    role: str
+
+
+# Repository Schemas
+class RepositoryProvider(str, enum.Enum):
+    github = "github"
+    gitlab = "gitlab"
+    bitbucket = "bitbucket"
+    local = "local"
+
+
+class RepositoryBase(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    slug: Optional[str] = Field(None, min_length=1, max_length=100)
+    provider: RepositoryProvider
+    external_id: Optional[str] = Field(None, max_length=255)
+    url: Optional[str] = Field(None, max_length=500)
+    full_name: Optional[str] = Field(None, max_length=500)
+    clone_url: Optional[str] = Field(None, max_length=500)
+    ssh_url: Optional[str] = Field(None, max_length=500)
+    default_branch: str = Field(default="main", max_length=100)
+    description: Optional[str] = Field(None, max_length=1000)
+    is_private: bool = False
+
+
+class RepositoryCreate(RepositoryBase):
+    project_id: UUID
+
+
+class RepositoryUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=255)
+    slug: Optional[str] = Field(None, min_length=1, max_length=100)
+    url: Optional[str] = Field(None, max_length=500)
+    full_name: Optional[str] = Field(None, max_length=500)
+    clone_url: Optional[str] = Field(None, max_length=500)
+    ssh_url: Optional[str] = Field(None, max_length=500)
+    default_branch: Optional[str] = Field(None, max_length=100)
+    description: Optional[str] = Field(None, max_length=1000)
+    is_private: Optional[bool] = None
+
+
+class Repository(RepositoryBase):
+    id: UUID
+    project_id: UUID
+    sync_status: str = "pending"
+    commit_count: int = 0
+    file_count: int = 0
+    size_bytes: int = 0
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+# Conversation and Message Schemas
+class ConversationBase(BaseModel):
+    project_id: UUID
+    title: Optional[str] = Field(None, max_length=500)
+    model: Optional[str] = Field(None, max_length=100)
+    system_prompt: Optional[str] = Field(None, max_length=5000)
+    temperature: Optional[float] = None
+    max_tokens: Optional[int] = None
+    is_pinned: bool = False
+    is_archived: bool = False
+
+
+class ConversationCreate(ConversationBase):
+    pass
+
+
+class ConversationUpdate(BaseModel):
+    title: Optional[str] = Field(None, max_length=500)
+    model: Optional[str] = Field(None, max_length=100)
+    is_pinned: Optional[bool] = None
+    is_archived: Optional[bool] = None
+
+
+class Conversation(ConversationBase):
+    id: UUID
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class MessageBase(BaseModel):
+    conversation_id: UUID
+    role: str
+    content: str
+    tool_calls: Optional[Dict[str, Any]] = None
+    tool_call_id: Optional[str] = Field(None, max_length=100)
+    model: Optional[str] = Field(None, max_length=100)
+    tokens_input: Optional[int] = None
+    tokens_output: Optional[int] = None
+    cost: Optional[float] = None
+
+
+class MessageCreate(MessageBase):
+    pass
+
+
+class Message(MessageBase):
+    id: UUID
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ChatRequest(BaseModel):
+    message: str
+    conversation_id: Optional[UUID] = None
+    context: Optional[Dict[str, Any]] = None
+
+
+class ChatResponse(BaseModel):
+    response: str
+    conversation_id: UUID
+    model: str
+    tokens_used: int

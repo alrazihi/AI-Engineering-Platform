@@ -9,7 +9,7 @@ from uuid import UUID
 
 from app.db.database import get_db_session
 from app.api.deps import get_current_user
-from app.models.models import User, Workspace, WorkspaceMember, OrganizationMember
+from app.models.models import User, Workspace, WorkspaceMember, OrganizationMember, Organization
 from app.schemas.auth import Workspace, WorkspaceCreate, WorkspaceUpdate, WorkspaceMember
 
 router = APIRouter()
@@ -38,9 +38,36 @@ async def create_workspace(
 ):
     """Create a new workspace."""
     from sqlalchemy import select
-    # Check user has access to organization
-    # In real implementation, organization_id would be in request
-    raise HTTPException(status_code=501, detail="Organization context required")
+    # Verify the organization exists
+    result = await db.execute(
+        select(Organization).where(Organization.id == request.organization_id)
+    )
+    organization = result.scalar_one_or_none()
+    if not organization:
+        raise HTTPException(status_code=404, detail="Organization not found")
+
+    # Verify the current user has access to the organization
+    result = await db.execute(
+        select(OrganizationMember).where(
+            OrganizationMember.organization_id == request.organization_id,
+            OrganizationMember.user_id == current_user.id,
+        )
+    )
+    membership = result.scalar_one_or_none()
+    if not membership:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    workspace = Workspace(
+        organization_id=request.organization_id,
+        name=request.name,
+        slug=request.slug,
+        description=request.description,
+        settings=request.settings,
+    )
+    db.add(workspace)
+    await db.flush()
+    await db.refresh(workspace)
+    return workspace
 
 
 @router.get("/{workspace_id}", response_model=Workspace)
