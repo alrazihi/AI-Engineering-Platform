@@ -20,7 +20,10 @@
 
 - `python -m ruff check app/services/terminal.py` → syntax OK (only pre-existing import-sort/style notes).
 - `python -m pytest tests/` → **73 passed, 2 skipped, 0 failed**.
+- `npx tsc --noEmit` → **clean** (AdminPanel.tsx TS syntax errors fixed).
+- `npm run build` → **success** (1718 modules transformed, built in 8.15s).
 - Updated `test_terminal.py`: `test_execute_command_allowed_subprocess` → `test_execute_command_allowed_docker` (mocks Docker instead of removed host-subprocess path); removed unused `ExecutionResult` import.
+- Fixed `frontend/src/pages/AdminPanel.tsx`: missing `)` in ternary false branch (line 402), removed two extra `</div>` tags (lines 606-607), added `)}` to close modal JSX expression (line 606), removed unused imports (Trash2, Edit, List, Server, AlertTriangle) and unused `settings` state variable.
 
 ## Remaining work (Wave 3+)
 
@@ -37,4 +40,8 @@
 
 ## Verdict
 
-**FUNCTIONALLY PARTIAL.** Core backend is real code; Wave 2 removed the unsafe/dev-placeholder behavior. Not production-ready until real provider keys + SECRET_KEY/ENCRYPTION_KEY are configured via environment variables, Docker is available for command execution, and frontend/backend wiring is completed.
+**FUNCTIONALLY PARTIAL.** Core backend (auth, projects, orgs, users, git, assistant, model gateway with OpenRouter, agents, approvals, audit logging, admin provider/settings/system routes) is implemented with real code and passes all tests. Wave 2 removed dev placeholder secrets/test-key API keys (`.env`) and the unsafe terminal host-subprocess fallback (`terminal.py` now requires Docker + `shell=False` via `shlex.split`). Frontend AdminPanel (`/admin`) is complete with provider CRUD, org settings, and system status — `tsc --noEmit` and `npm run build` both pass.
+
+Remaining PARTIAL areas: indexing search is ILIKE not vector; terminal requires Docker (unavailable locally, not exercisable); Redis/Minio unused; ~79% of frontend interactive elements are UI-only shells not wired to backend API. Not production-ready until real provider API keys and SECRET_KEY/ENCRYPTION_KEY are set via environment variables, Docker is available for command execution, and frontend/backend wiring is completed.
+
+See `KNOWN_LIMITATIONS.md` for the full limitation inventory and `END_TO_END_ACCEPTANCE.md` for acceptance criteria.
