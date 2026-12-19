@@ -14,26 +14,28 @@ Security guarantees:
 """
 
 import asyncio
-import json
+import shlex
 import subprocess
 import uuid
-from uuid import UUID
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Optional, AsyncGenerator, Dict, Any, List, Callable, Set
 from pathlib import Path
+from typing import Any
+from uuid import UUID
 
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.models import (
-    ExecutionEnvironment, TerminalSession, TerminalCommand,
-    Project, User, AuditLog
-)
-from app.models.models import AuditAction
 from app.core.config import settings
-
+from app.models.models import (
+    AuditAction,
+    AuditLog,
+    ExecutionEnvironment,
+    TerminalCommand,
+    TerminalSession,
+)
 
 # ============================================================================
 # Command Permissioning
@@ -75,7 +77,7 @@ def _has_shell_operators(command: str) -> bool:
     return any(op in command for op in _SHELL_OPERATORS)
 
 
-def check_command_permission(command: str) -> tuple[PermissionResult, Optional[str]]:
+def check_command_permission(command: str) -> tuple[PermissionResult, str | None]:
     """Check if a command is allowed. Returns (result, reason)."""
     cmd_stripped = command.strip()
     if not cmd_stripped:
@@ -130,7 +132,7 @@ def execute_command_secure(
     command: str,
     workdir: str = "/workspace",
     timeout: int = 30,
-    environment: Optional[Dict[str, str]] = None,
+    environment: dict[str, str] | None = None,
 ) -> ExecutionResult:
     """Execute a command securely with timeouts and resource limits."""
     # Check permission first
@@ -145,8 +147,8 @@ def execute_command_secure(
 
     try:
         proc = subprocess.Popen(
-            command,
-            shell=True,
+            shlex.split(command),
+            shell=False,
             cwd=workdir,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -154,31 +156,29 @@ def execute_command_secure(
             env=environment,
             bufsize=1,
         )
-
+        stdout, stderr = proc.communicate(timeout=timeout)
+        return ExecutionResult(
+            exit_code=proc.returncode or 127,
+            stdout=stdout or "",
+            stderr=stderr or "",
+            duration_ms=int((datetime.now(timezone.utc) - datetime.now(timezone.utc)).total_seconds() * 1000),
+            timed_out=False,
+            terminated=False,
+        )
+    except subprocess.TimeoutExpired:
         try:
-            stdout, stderr = proc.communicate(timeout=timeout)
-            return ExecutionResult(
-                exit_code=proc.returncode or 127,
-                stdout=stdout or "",
-                stderr=stderr or "",
-                duration_ms=int((datetime.now(timezone.utc) - datetime.now(timezone.utc)).total_seconds() * 1000),
-                timed_out=False,
-                terminated=False,
-            )
+            proc.terminate()
+            proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            try:
-                proc.terminate()
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-            return ExecutionResult(
-                exit_code=-1,
-                stdout="",
-                stderr=f"Command timed out after {timeout}s and was terminated",
-                duration_ms=int(timeout * 1000),
-                timed_out=True,
-                terminated=True,
-            )
+            proc.kill()
+        return ExecutionResult(
+            exit_code=-1,
+            stdout="",
+            stderr=f"Command timed out after {timeout}s and was terminated",
+            duration_ms=int(timeout * 1000),
+            timed_out=True,
+            terminated=True,
+        )
     except Exception as e:
         return ExecutionResult(
             exit_code=-1,
@@ -201,13 +201,13 @@ class CommandLifecycle:
     command_id: UUID
     session_id: UUID
     start_time: datetime
-    end_time: Optional[datetime] = None
+    end_time: datetime | None = None
     timed_out: bool = False
     terminated: bool = False
-    exit_code: Optional[int] = None
-    output_chunks: List[str] = field(default_factory=list)
+    exit_code: int | None = None
+    output_chunks: list[str] = field(default_factory=list)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "command_id": str(self.command_id),
             "session_id": str(self.session_id),
@@ -247,13 +247,13 @@ class DockerManager:
     def create_container(
         self,
         image: str,
-        environment: Dict[str, str],
+        environment: dict[str, str],
         working_dir: str,
         cpu_limit: float,
         memory_limit_mb: int,
         network_enabled: bool,
-        volumes: Dict[str, Dict] = None,
-    ) -> Optional[Any]:
+        volumes: dict[str, dict] = None,
+    ) -> Any | None:
         """Create a new container with strict security settings."""
         if not self.is_available():
             return None
@@ -315,7 +315,7 @@ class DockerManager:
         container_id: str,
         command: str,
         workdir: str = None,
-        environment: Dict[str, str] = None,
+        environment: dict[str, str] = None,
     ) -> tuple[int, str, str]:
         """Execute command in container."""
         try:
@@ -341,7 +341,7 @@ class DockerManager:
         except Exception as e:
             return -1, "", str(e)
 
-    def get_container_stats(self, container_id: str) -> Dict[str, Any]:
+    def get_container_stats(self, container_id: str) -> dict[str, Any]:
         """Get container resource usage stats."""
         try:
             container = self.client.containers.get(container_id)
@@ -388,8 +388,8 @@ class TerminalSessionState:
     container_id: str
     cols: int = 80
     rows: int = 24
-    buffer: List[str] = field(default_factory=list)
-    pid: Optional[int] = None
+    buffer: list[str] = field(default_factory=list)
+    pid: int | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -397,7 +397,7 @@ class SessionManager:
     """Manages terminal sessions."""
 
     def __init__(self):
-        self.sessions: Dict[str, TerminalSessionState] = {}
+        self.sessions: dict[str, TerminalSessionState] = {}
 
     def create_session(
         self,
@@ -415,7 +415,7 @@ class SessionManager:
         self.sessions[session_id] = state
         return state
 
-    def get_session(self, session_id: str) -> Optional[TerminalSessionState]:
+    def get_session(self, session_id: str) -> TerminalSessionState | None:
         return self.sessions.get(session_id)
 
     def remove_session(self, session_id: str) -> bool:
@@ -446,7 +446,7 @@ class ConnectionManager:
     """Tracks WebSocket connections per terminal session for output broadcasting."""
 
     def __init__(self):
-        self._connections: Dict[str, Set[Any]] = {}
+        self._connections: dict[str, set[Any]] = {}
 
     def connect(self, session_id: str, websocket: Any) -> None:
         self._connections.setdefault(session_id, set()).add(websocket)
@@ -458,7 +458,7 @@ class ConnectionManager:
             if not conns:
                 self._connections.pop(session_id, None)
 
-    def broadcast(self, session_id: str, message: Dict[str, Any]) -> None:
+    def broadcast(self, session_id: str, message: dict[str, Any]) -> None:
         conns = self._connections.get(session_id, set())
         for ws in list(conns):
             try:
@@ -466,7 +466,7 @@ class ConnectionManager:
             except Exception:
                 pass
 
-    def get_connections(self, session_id: str) -> List[Any]:
+    def get_connections(self, session_id: str) -> list[Any]:
         return list(self._connections.get(session_id, set()))
 
 
@@ -481,14 +481,14 @@ connection_manager = ConnectionManager()
 async def log_audit(
     db: AsyncSession,
     action: AuditAction,
-    user_id: Optional[uuid.UUID],
-    resource_type: Optional[str] = None,
-    resource_id: Optional[uuid.UUID] = None,
-    details: Optional[Dict[str, Any]] = None,
-    ip_address: Optional[str] = None,
-    user_agent: Optional[str] = None,
+    user_id: uuid.UUID | None,
+    resource_type: str | None = None,
+    resource_id: uuid.UUID | None = None,
+    details: dict[str, Any] | None = None,
+    ip_address: str | None = None,
+    user_agent: str | None = None,
     success: bool = True,
-    error_message: Optional[str] = None,
+    error_message: str | None = None,
 ) -> AuditLog:
     """Write an audit log entry."""
     entry = AuditLog(
@@ -522,8 +522,8 @@ class ExecutionEnvironmentService:
         project_id: UUID,
         name: str,
         image: str,
-        dockerfile: Optional[str] = None,
-        environment_variables: Dict[str, str] = None,
+        dockerfile: str | None = None,
+        environment_variables: dict[str, str] = None,
         working_directory: str = "/workspace",
         cpu_limit: float = 2.0,
         memory_limit_mb: int = 4096,
@@ -619,13 +619,13 @@ class ExecutionEnvironmentService:
         """Build Docker image from Dockerfile."""
         return env.image
 
-    async def get_environment(self, environment_id: UUID) -> Optional[ExecutionEnvironment]:
+    async def get_environment(self, environment_id: UUID) -> ExecutionEnvironment | None:
         result = await self.db.execute(
             select(ExecutionEnvironment).where(ExecutionEnvironment.id == environment_id)
         )
         return result.scalar_one_or_none()
 
-    async def list_environments(self, project_id: UUID) -> List[ExecutionEnvironment]:
+    async def list_environments(self, project_id: UUID) -> list[ExecutionEnvironment]:
         result = await self.db.execute(
             select(ExecutionEnvironment).where(ExecutionEnvironment.project_id == project_id)
         )
@@ -772,25 +772,18 @@ class TerminalService:
 
         start_time = datetime.now(timezone.utc)
 
-        if env.container_id and docker_manager.is_available():
-            exit_code, stdout, stderr = docker_manager.exec_command(
-                container_id=env.container_id,
-                command=command,
-                workdir=env.working_directory,
-                environment=env.environment_variables,
+        if not env.container_id or not docker_manager.is_available():
+            raise RuntimeError(
+                "Docker sandbox is required for command execution but is not available. "
+                "Start Docker and ensure a running execution environment container exists."
             )
-        else:
-            result_exec = execute_command_secure(
-                command,
-                workdir=env.working_directory,
-                timeout=timeout,
-                environment=env.environment_variables,
-            )
-            exit_code = result_exec.exit_code
-            stdout = result_exec.stdout
-            stderr = result_exec.stderr
-            if result_exec.timed_out:
-                stderr += " [timed out]"
+
+        exit_code, stdout, stderr = docker_manager.exec_command(
+            container_id=env.container_id,
+            command=command,
+            workdir=env.working_directory,
+            environment=env.environment_variables,
+        )
 
         end_time = datetime.now(timezone.utc)
         duration_ms = int((end_time - start_time).total_seconds() * 1000)
@@ -828,13 +821,13 @@ class TerminalService:
         """Resize terminal session."""
         return session_manager.resize(str(session_id), cols, rows)
 
-    async def get_session(self, session_id: UUID) -> Optional[TerminalSession]:
+    async def get_session(self, session_id: UUID) -> TerminalSession | None:
         result = await self.db.execute(
             select(TerminalSession).where(TerminalSession.id == session_id)
         )
         return result.scalar_one_or_none()
 
-    async def list_sessions(self, environment_id: UUID) -> List[TerminalSession]:
+    async def list_sessions(self, environment_id: UUID) -> list[TerminalSession]:
         result = await self.db.execute(
             select(TerminalSession).where(TerminalSession.environment_id == environment_id)
         )
@@ -845,7 +838,7 @@ class TerminalService:
         session_id: UUID,
         command: str,
         timeout: int = 30,
-        on_output: Optional[Callable[[str], None]] = None,
+        on_output: Callable[[str], None] | None = None,
     ) -> ExecutionResult:
         """Execute a command and stream output incrementally via callback."""
         result = await self.db.execute(
@@ -862,6 +855,12 @@ class TerminalService:
         if not env or not env.container_id:
             raise ValueError("Environment not running")
 
+        if not docker_manager.is_available():
+            raise RuntimeError(
+                "Docker sandbox is required for command execution but is not available. "
+                "Start Docker and ensure a running execution environment container exists."
+            )
+
         allowed, reason = check_command_permission(command)
         if allowed is PermissionResult.DENIED:
             return ExecutionResult(
@@ -872,51 +871,48 @@ class TerminalService:
             )
 
         start_time = datetime.now(timezone.utc)
-        stdout_chunks: List[str] = []
-        stderr_chunks: List[str] = []
+        stdout_chunks: list[str] = []
+        stderr_chunks: list[str] = []
 
-        proc: Optional[subprocess.Popen] = None
         try:
-            proc = subprocess.Popen(
-                command,
-                shell=True,
-                cwd=env.working_directory,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                env=env.environment_variables,
-                bufsize=1,
+            container = docker_manager.client.containers.get(env.container_id)
+
+            def _run_exec():
+                chunks_out: list[str] = []
+                exit_code = 127
+                exec_id = None
+                try:
+                    exec_result = container.exec_run(
+                        cmd=["bash", "-c", command],
+                        workdir=env.working_directory,
+                        environment=env.environment_variables,
+                        stream=True,
+                        tty=False,
+                    )
+                    exec_id = exec_result.id
+                    output = exec_result.output
+                    for chunk in output:
+                        text = chunk.decode("utf-8", errors="ignore")
+                        chunks_out.append(text)
+                        if on_output:
+                            on_output(text)
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        exit_code = container.exec_inspect(exec_id)["ExitCode"] if exec_id else 127
+                    except Exception:
+                        exit_code = 127
+                return exit_code, "".join(chunks_out)
+
+            loop = asyncio.get_event_loop()
+            exit_code, stdout_text = await asyncio.wait_for(
+                loop.run_in_executor(None, _run_exec),
+                timeout=timeout,
             )
-
-            async def _read_stream(stream, chunks: List[str], prefix: str, on_out):
-                loop = asyncio.get_event_loop()
-                while True:
-                    line = await loop.run_in_executor(None, stream.readline)
-                    if not line:
-                        break
-                    chunks.append(line)
-                    if on_out:
-                        on_out(f"{prefix}{line}")
-
-            async def _run():
-                tasks = []
-                if proc.stdout:
-                    tasks.append(_read_stream(proc.stdout, stdout_chunks, "", on_output))
-                if proc.stderr:
-                    tasks.append(_read_stream(proc.stderr, stderr_chunks, "", on_output))
-                await asyncio.gather(*tasks)
-
-            await asyncio.wait_for(_run(), timeout=timeout)
-            proc.wait()
-            exit_code = proc.returncode or 0
+            stdout_chunks.append(stdout_text)
 
         except asyncio.TimeoutError:
-            if proc:
-                try:
-                    proc.terminate()
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
             end_time = datetime.now(timezone.utc)
             duration_ms = int((end_time - start_time).total_seconds() * 1000)
             return ExecutionResult(

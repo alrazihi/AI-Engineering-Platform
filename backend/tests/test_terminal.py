@@ -10,7 +10,6 @@ from app.services.terminal import (
     ConnectionManager,
     TerminalService,
     PermissionResult,
-    ExecutionResult,
     check_command_permission,
 )
 from app.services.reviews import ReviewService
@@ -88,23 +87,19 @@ class TestTerminalService:
         assert "Blocked pattern" in (cmd.error_output or "")
 
     @pytest.mark.asyncio
-    async def test_execute_command_allowed_subprocess(self, mock_session, mock_env):
+    async def test_execute_command_allowed_docker(self, mock_session, mock_env):
         db = self._mock_db(mock_session, mock_env)
         service = TerminalService(db)
 
-        result = ExecutionResult(
-            exit_code=0,
-            stdout="hello world",
-            stderr="",
-            duration_ms=42,
-        )
-
         with patch(
+            "app.services.terminal.docker_manager.is_available",
+            return_value=True,
+        ), patch(
+            "app.services.terminal.docker_manager.exec_command",
+            return_value=(0, "hello world", ""),
+        ), patch(
             "app.services.terminal.check_command_permission",
             return_value=(PermissionResult.ALLOWED, None),
-        ), patch(
-            "app.services.terminal.execute_command_secure",
-            return_value=result,
         ):
             cmd = await service.execute_command(
                 session_id=mock_session.id, command="echo hello", timeout=10

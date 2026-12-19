@@ -18,6 +18,7 @@ from app.api.v1.git import router as git_router
 from app.api.v1.reviews import router as reviews_router
 from app.api.v1.files import router as files_router
 from app.api.v1.model_gateway import router as model_gateway_router
+from app.api.v1.admin import router as admin_router
 
 
 api_router = APIRouter()
@@ -39,3 +40,4 @@ api_router.include_router(terminal_router, prefix="/terminal", tags=["Terminal"]
 api_router.include_router(git_router, prefix="/git", tags=["Git"])
 api_router.include_router(reviews_router, prefix="/reviews", tags=["Reviews"])
 api_router.include_router(model_gateway_router, tags=["Model Gateway"])
+api_router.include_router(admin_router, prefix="/admin", tags=["Admin"])

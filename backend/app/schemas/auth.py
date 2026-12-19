@@ -502,6 +502,62 @@ class OrganizationMemberUpdate(BaseModel):
     role: OrganizationRole
 
 
+# Model Provider Schemas
+class ProviderType(str, enum.Enum):
+    openai = "openai"
+    anthropic = "anthropic"
+    openrouter = "openrouter"
+    google = "google"
+    cohere = "cohere"
+    mistral = "mistral"
+    local = "local"
+    custom = "custom"
+
+
+class ModelProviderBase(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    provider_type: ProviderType
+    api_base_url: Optional[str] = Field(None, max_length=500)
+    models: List[str] = []
+    default_model: Optional[str] = Field(None, max_length=100)
+    is_enabled: bool = True
+    priority: int = 0
+    rate_limit_rpm: Optional[int] = Field(None, ge=1)
+    rate_limit_tpm: Optional[int] = Field(None, ge=1)
+    monthly_budget: Optional[float] = Field(None, ge=0)
+
+
+class ModelProviderCreate(ModelProviderBase):
+    api_key: str = Field(..., min_length=1)
+
+
+class ModelProviderUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=100)
+    provider_type: Optional[ProviderType] = None
+    api_base_url: Optional[str] = Field(None, max_length=500)
+    api_key: Optional[str] = Field(None, min_length=1)
+    models: Optional[List[str]] = None
+    default_model: Optional[str] = Field(None, max_length=100)
+    is_enabled: Optional[bool] = None
+    priority: Optional[int] = None
+    rate_limit_rpm: Optional[int] = Field(None, ge=1)
+    rate_limit_tpm: Optional[int] = Field(None, ge=1)
+    monthly_budget: Optional[float] = Field(None, ge=0)
+
+
+class ModelProvider(ModelProviderBase):
+    id: UUID
+    organization_id: UUID
+    api_key_masked: Optional[str] = None
+    has_api_key: bool = False
+    current_month_spend: float
+    last_used_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 # Project Schemas
 class ProjectBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)

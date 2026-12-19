@@ -157,6 +157,7 @@ class ProviderType(str, enum.Enum):
     COHERE = "cohere"
     MISTRAL = "mistral"
     LOCAL = "local"
+    OPENROUTER = "openrouter"
     CUSTOM = "custom"
 
 
