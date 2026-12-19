@@ -36,16 +36,16 @@ login_rate_limiter = RateLimiter(rate=5, window_seconds=60, block_duration_secon
 
 @router.post("/register", response_model=UserSchema, status_code=status.HTTP_201_CREATED)
 async def register(
-    request: RegisterRequest,
+    request_body: RegisterRequest,
     db: AsyncSession = Depends(get_db_session),
 ):
     """Register a new user."""
     auth_service = AuthService(db)
     user = await auth_service.register(
         email=request_body.email,
-        username=request.username,
+        username=request_body.username,
         password=request_body.password,
-        full_name=request.full_name,
+        full_name=request_body.full_name,
     )
     return user
 
@@ -89,7 +89,7 @@ async def login(
         access_token=tokens.access_token,
         token_type="Bearer",
         expires_in=settings.access_token_expire_minutes * 60,
-        refresh_token=tokens.refresh_token if request.remember_me else None,
+        refresh_token=tokens.refresh_token if request_body.remember_me else None,
     )
 
 

@@ -169,6 +169,7 @@ class AuditAction(str, enum.Enum):
     PASSWORD_RESET = "password_reset"
     MFA_ENABLED = "mfa_enabled"
     MFA_DISABLED = "mfa_disabled"
+    API_REQUEST = "api_request"
     # Organization
     ORG_CREATE = "org_create"
     ORG_UPDATE = "org_update"
