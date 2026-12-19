@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
-import { LayoutDashboard, FolderGit2, Terminal, Bot, GitBranch, BookOpen, Settings, ChevronLeft, ChevronRight } from 'lucide-react'
+import { LayoutDashboard, FolderGit2, Terminal, Bot, GitBranch, BookOpen, Settings, ChevronLeft, ChevronRight, ShieldAlert } from 'lucide-react'
 import { cn } from '../utils/cn'
+import { useAuthStore } from '../store/authStore'
 
 const navigation = [
   { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
@@ -16,6 +17,8 @@ const navigation = [
 export function Sidebar() {
   const [collapsed, setCollapsed] = useState(false)
   const location = useLocation()
+  const { user } = useAuthStore()
+  const isAdmin = user?.role === 'admin' || user?.role === 'super_admin'
 
   return (
     <aside
@@ -62,6 +65,24 @@ export function Sidebar() {
             </NavLink>
           )
         })}
+        {isAdmin && (
+          <NavLink
+            to="/admin"
+            className={({ isActive: active }) => cn(
+              'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors duration-150',
+              'hover:bg-dark-bgTertiary hover:text-dark-text',
+              active
+                ? 'bg-dark-bg text-dark-text shadow-sm'
+                : 'text-dark-textSecondary',
+              collapsed && 'justify-center px-2'
+            )}
+            aria-current={location.pathname === '/admin' ? 'page' : undefined}
+            title={collapsed ? 'Admin' : undefined}
+          >
+            <ShieldAlert className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
+            {!collapsed && <span>Admin</span>}
+          </NavLink>
+        )}
       </nav>
 
       <div className="p-3 border-t border-dark-border">

@@ -171,6 +171,48 @@ class ApiService {
     return this.request('DELETE', `/projects/${projectId}/files/delete`, undefined, { path })
   }
 
+  // Admin / Model Providers (organization-scoped; admin or owner)
+  async getProviders(organizationId: string): Promise<any[]> {
+    const response = await this.client.get(`/admin/organizations/${organizationId}/providers`)
+    return response.data
+  }
+
+  async createProvider(organizationId: string, data: any): Promise<any> {
+    const response = await this.client.post(`/admin/organizations/${organizationId}/providers`, data)
+    return response.data
+  }
+
+  async updateProvider(organizationId: string, providerId: string, data: any): Promise<any> {
+    const response = await this.client.patch(`/admin/organizations/${organizationId}/providers/${providerId}`, data)
+    return response.data
+  }
+
+  async deleteProvider(organizationId: string, providerId: string): Promise<void> {
+    await this.client.delete(`/admin/organizations/${organizationId}/providers/${providerId}`)
+  }
+
+  // Admin / Organization settings
+  async getOrganizationSettings(organizationId: string): Promise<any> {
+    const response = await this.client.get(`/admin/organizations/${organizationId}/settings`)
+    return response.data
+  }
+
+  async updateOrganizationSettings(organizationId: string, data: any): Promise<any> {
+    const response = await this.client.patch(`/admin/organizations/${organizationId}/settings`, data)
+    return response.data
+  }
+
+  // Admin / System-wide (super admin)
+  async listAllProviders(): Promise<any[]> {
+    const response = await this.client.get(`/admin/system/providers`)
+    return response.data
+  }
+
+  async getSystemStatus(): Promise<any> {
+    const response = await this.client.get(`/admin/system/status`)
+    return response.data
+  }
+
   async searchFiles(projectId: string, query: string, options?: { fileType?: string; limit?: number }): Promise<{ results: SearchResult[]; total: number }> {
     const params: Record<string, any> = { q: query }
     if (options?.fileType) params.file_type = options.fileType

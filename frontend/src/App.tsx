@@ -9,6 +9,7 @@ import { DashboardPage } from './pages/DashboardPage'
 import { ProjectPage } from './pages/ProjectPage'
 import { ProjectsListPage } from './pages/ProjectsListPage'
 import { RepositoriesPage } from './pages/RepositoriesPage'
+import { AdminPanel } from './pages/AdminPanel'
 import { ProtectedRoute } from './components/ProtectedRoute'
 
 export function App() {
@@ -24,6 +25,7 @@ export function App() {
             <Route path="/projects" element={<ProjectsListPage />} />
             <Route path="/projects/:projectId/*" element={<ProjectPage />} />
             <Route path="/repositories" element={<RepositoriesPage />} />
+            <Route path="/admin" element={<AdminPanel />} />
           </Route>
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
