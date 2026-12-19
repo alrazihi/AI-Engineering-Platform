@@ -129,6 +129,8 @@ class Settings(BaseSettings):
     google_api_key: Optional[str] = None
     cohere_api_key: Optional[str] = None
     mistral_api_key: Optional[str] = None
+    openrouter_api_key: Optional[str] = None
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
 
     # Rate Limiting
     rate_limit_enabled: bool = True

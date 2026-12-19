@@ -18,7 +18,7 @@ export interface SearchResult {
   matches: Array<{ line_number: number; content: string }>
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8003/api/v1'
 
 class ApiService {
   private client: AxiosInstance
@@ -118,8 +118,8 @@ class ApiService {
   }
 
   // Workspaces
-  async getWorkspaces(organizationId: string) {
-    const response = await this.client.get(`/organizations/${organizationId}/workspaces`)
+  async getWorkspaces() {
+    const response = await this.client.get('/workspaces')
     return response.data
   }
 
@@ -130,12 +130,12 @@ class ApiService {
 
   // Projects
   async getProjects(workspaceId: string) {
-    const response = await this.client.get(`/workspaces/${workspaceId}/projects`)
+    const response = await this.client.get('/projects', { params: { workspace_id: workspaceId } })
     return response.data
   }
 
   async createProject(workspaceId: string, data: { name: string; slug: string; description?: string }) {
-    const response = await this.client.post(`/workspaces/${workspaceId}/projects`, data)
+    const response = await this.client.post('/projects', data, { params: { workspace_id: workspaceId } })
     return response.data
   }
 

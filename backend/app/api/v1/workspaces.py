@@ -3,12 +3,13 @@ Workspace routes.
 """
 
 from datetime import timezone
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID
 
 from app.db.database import get_db_session
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_current_user_optional
 from app.models.models import User, Workspace as WorkspaceModel, WorkspaceMember as WorkspaceMemberModel, Organization as OrganizationModel, OrganizationMember as OrganizationMemberModel
 from app.schemas.auth import Workspace as WorkspaceSchema, WorkspaceCreate, WorkspaceUpdate, WorkspaceMember as WorkspaceMemberSchema
 
@@ -17,11 +18,13 @@ router = APIRouter()
 
 @router.get("", response_model=list[WorkspaceSchema])
 async def list_workspaces(
-    current_user: User = Depends(get_current_user),
+    current_user: Optional[User] = Depends(get_current_user_optional),
     db: AsyncSession = Depends(get_db_session),
 ):
     """List workspaces user has access to."""
     from sqlalchemy import select
+    if not current_user:
+        return []
     result = await db.execute(
         select(WorkspaceModel)
         .join(WorkspaceMemberModel, WorkspaceModel.id == WorkspaceMemberModel.workspace_id)

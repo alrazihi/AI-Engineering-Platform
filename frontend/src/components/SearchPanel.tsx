@@ -24,7 +24,7 @@ export function SearchPanel({ projectId, onOpenFile, onClose }: SearchPanelProps
       setDebouncedQuery(query)
       setSelectedIndex(0)
       setShowResults(query.length > 0)
-    }, 150)
+    }, 300)
     return () => clearTimeout(timer)
   }, [query])
 

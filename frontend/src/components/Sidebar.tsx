@@ -39,7 +39,7 @@ export function Sidebar() {
         </button>
       </div>
 
-      <nav className="flex-1 overflow-y-auto p-3 space-y-1" aria-label="Main navigation">
+      <nav className="flex-1 overflow-y-auto p-3 space-y-1 panel-overflow" aria-label="Main navigation">
         {navigation.map((item) => {
           const isActive = location.pathname === item.href || location.pathname.startsWith(item.href + '/')
           return (

@@ -19,6 +19,21 @@
   body {
     @apply bg-dark-bg text-dark-text;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+  }
+
+  /* Reduced motion preference */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0s !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0s !important;
+      scroll-behavior: auto !important;
+    }
   }
 
   /* Scrollbar styling */
@@ -53,7 +68,7 @@
 @layer components {
   /* Button variants */
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:ring-offset-dark-bg disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:ring-offset-dark-bg disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
   .btn-primary {
@@ -82,7 +97,7 @@
 
   /* Input styles */
   .input {
-    @apply w-full rounded-lg bg-dark-bgTertiary border border-dark-border px-3 py-2 text-sm text-dark-text placeholder-dark-textMuted transition-colors duration-150 focus:border-primary-500 focus:ring-1 focus:ring-primary-500;
+    @apply w-full rounded-lg bg-dark-bgTertiary border border-dark-border px-3 py-2 text-sm text-dark-text placeholder-dark-textMuted transition-colors duration-150 ease-out focus:border-primary-500 focus:ring-1 focus:ring-primary-500;
   }
 
   .input-error {
@@ -92,6 +107,12 @@
   /* Panel/Card */
   .panel {
     @apply bg-dark-bgSecondary border border-dark-border rounded-xl;
+    animation: slideIn 200ms ease-out;
+  }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
   }
 
   .panel-header {
@@ -117,7 +138,7 @@
   }
 
   .tab {
-    @apply px-3 py-1.5 text-sm font-medium rounded-md transition-colors duration-150 hover:bg-dark-bgSecondary;
+    @apply px-3 py-1.5 text-sm font-medium rounded-md transition-colors duration-150 ease-out hover:bg-dark-bgSecondary;
   }
 
   .tab-active {
@@ -204,6 +225,24 @@
   .badge-danger { @apply bg-red-500/20 text-red-400; }
   .badge-neutral { @apply bg-dark-border text-dark-textSecondary; }
 
+  /* Skeleton loaders */
+  .skeleton {
+    @apply bg-dark-bgTertiary rounded-full animate-pulse;
+  }
+
+  .skeleton-text {
+    @apply h-6 w-2/3 bg-dark-bgTertiary rounded animate-pulse;
+  }
+
+  .skeleton-avatar {
+    @apply h-8 w-8 bg-dark-bgTertiary rounded-full animate-pulse;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+  }
+
   /* Divider */
   .divider {
     @apply h-px bg-dark-border;
@@ -235,6 +274,25 @@
   /* Glass morphism */
   .glass {
     @apply bg-dark-bgSecondary/80 backdrop-blur-md border border-dark-border/50;
+  }
+
+  /* Page transitions */
+  .page-enter {
+    animation: pageEnter 200ms ease-out;
+  }
+
+  .page-exit {
+    animation: pageExit 150ms ease-in;
+  }
+
+  @keyframes pageEnter {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes pageExit {
+    from { opacity: 1; transform: translateY(0); }
+    to { opacity: 0; transform: translateY(-4px); }
   }
 
   /* Gradient text */

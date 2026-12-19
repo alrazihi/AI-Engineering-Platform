@@ -699,7 +699,7 @@ class ExecutionAgent:
     _execution_locks: Dict[UUID, asyncio.Lock] = {}
     _approval_events: Dict[UUID, asyncio.Event] = {}
 
-    def __init__(self, db: AsyncSession, event_bus: Optional["AgentEventBus"] = None):
+    def __init__(self, db: AsyncSession, event_bus: Optional["AgentEventBus"] = None, gateway: Optional["ModelGateway"] = None):
         self.db = db
         self.event_bus = event_bus
         self.tool_executor = None

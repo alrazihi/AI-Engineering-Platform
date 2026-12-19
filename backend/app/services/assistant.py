@@ -22,6 +22,7 @@ from app.models.models import (
 )
 from app.services.indexing import IndexingService
 from app.services.gateway import ModelGateway, GatewayRequest, GatewayResponse
+from app.services.secrets import decrypt_secret
 from app.core.config import settings
 
 
@@ -386,6 +387,27 @@ class AnthropicProvider(BaseProvider):
 
 
 # ============================================================================
+# OpenRouter Provider (OpenAI-compatible)
+# ============================================================================
+
+class OpenRouterProvider(OpenAIProvider):
+    """OpenAI-compatible provider backed by OpenRouter."""
+
+    DEFAULT_MODELS = {
+        "openrouter/auto": {"input": 0, "output": 0, "context": 128000},
+        "openai/gpt-4o": {"input": 5.00, "output": 15.00, "context": 128000},
+        "openai/gpt-4o-mini": {"input": 0.15, "output": 0.60, "context": 128000},
+        "anthropic/claude-3-5-sonnet": {"input": 3.00, "output": 15.00, "context": 200000},
+        "anthropic/claude-3-haiku": {"input": 0.25, "output": 1.25, "context": 200000},
+        "google/gemini-2.0-flash": {"input": 0.10, "output": 0.40, "context": 1000000},
+        "meta-llama/llama-3.1-405b": {"input": 3.00, "output": 9.00, "context": 128000},
+    }
+
+    def __init__(self, api_key: str, base_url: Optional[str] = None, **kwargs):
+        super().__init__(api_key, base_url or "https://openrouter.ai/api/v1", **kwargs)
+
+
+# ============================================================================
 # Provider Factory
 # ============================================================================
 
@@ -395,6 +417,7 @@ class ProviderFactory:
     _providers: Dict[str, type] = {
         "openai": OpenAIProvider,
         "anthropic": AnthropicProvider,
+        "openrouter": OpenRouterProvider,
     }
     
     @classmethod
@@ -564,9 +587,10 @@ class AssistantService:
         
         for provider in providers.scalars().all():
             try:
+                encrypted_key = provider.api_key_encrypted.decode("utf-8") if isinstance(provider.api_key_encrypted, bytes) else provider.api_key_encrypted
                 return ProviderFactory.create(
                     provider.provider_type.value,
-                    api_key=provider.api_key_encrypted.decode(),  # Would decrypt
+                    api_key=decrypt_secret(encrypted_key),
                     base_url=provider.api_base_url,
                 )
             except Exception:

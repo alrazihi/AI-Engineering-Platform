@@ -1,10 +1,11 @@
-import { Outlet, useNavigate, Navigate } from 'react-router-dom'
+import { Outlet, useNavigate, Navigate, useLocation } from 'react-router-dom'
 import { useAuthStore } from '../store/authStore'
 import { Sidebar } from './Sidebar'
 import { Header } from './Header'
 
 export function Layout() {
   const navigate = useNavigate()
+  const location = useLocation()
   const { logout, isAuthenticated } = useAuthStore()
 
   const handleLogout = async () => {
@@ -21,8 +22,10 @@ export function Layout() {
       <Sidebar />
       <div className="flex-1 flex flex-col overflow-hidden">
         <Header onLogout={handleLogout} />
-        <main className="flex-1 overflow-auto">
-          <Outlet />
+        <main className="flex-1 overflow-auto panel-overflow smooth-scroll">
+          <div className="page-enter" key={location.pathname}>
+            <Outlet />
+          </div>
         </main>
       </div>
     </div>
