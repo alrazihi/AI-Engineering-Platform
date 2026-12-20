@@ -2,6 +2,7 @@
 Main FastAPI application entry point.
 """
 
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -66,7 +67,7 @@ def create_app() -> FastAPI:
             status_code=200 if healthy else 503,
             content={
                 "status": "healthy" if healthy else "unhealthy",
-                "timestamp": "2026-12-17T12:00:00Z",  # Would use datetime.utcnow()
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "checks": {
                     "database": {
                         "status": "healthy" if healthy else "unhealthy",

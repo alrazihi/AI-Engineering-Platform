@@ -13,6 +13,7 @@ from app.services.terminal import (
     check_command_permission,
 )
 from app.services.reviews import ReviewService
+from app.core.config import settings
 
 
 def _exec_result(value):
@@ -91,7 +92,9 @@ class TestTerminalService:
         db = self._mock_db(mock_session, mock_env)
         service = TerminalService(db)
 
-        with patch(
+        with patch.object(
+            settings, "execution_backend", "docker"
+        ), patch(
             "app.services.terminal.docker_manager.is_available",
             return_value=True,
         ), patch(

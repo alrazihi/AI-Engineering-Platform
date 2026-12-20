@@ -24,7 +24,7 @@ from app.models.models import (
     AuditAction,
 )
 from app.schemas.auth import (
-    ModelProvider,
+    ModelProvider as ModelProviderSchema,
     ModelProviderCreate,
     ModelProviderUpdate,
     ProviderType as SchemaProviderType,
@@ -61,7 +61,7 @@ def _mask_key(key: Optional[str]) -> Optional[str]:
 
 @router.get(
     "/organizations/{organization_id}/providers",
-    response_model=List[ModelProvider],
+    response_model=List[ModelProviderSchema],
     tags=["Admin"],
 )
 async def list_providers(
@@ -82,7 +82,7 @@ async def list_providers(
     )
     providers = list(result.scalars().all())
     return [
-        ModelProvider(
+        ModelProviderSchema(
             id=p.id,
             organization_id=p.organization_id,
             name=p.name,
@@ -108,7 +108,7 @@ async def list_providers(
 
 @router.post(
     "/organizations/{organization_id}/providers",
-    response_model=ModelProvider,
+    response_model=ModelProviderSchema,
     status_code=status.HTTP_201_CREATED,
     tags=["Admin"],
 )
@@ -156,14 +156,13 @@ async def create_provider(
         db,
         action=AuditAction.PROVIDER_ADD,
         user_id=current_user.id,
-        organization_id=organization_id,
         resource_type="model_provider",
         resource_id=provider.id,
-        details={"name": provider.name, "provider_type": provider.provider_type.value},
+        details={"name": provider.name, "provider_type": provider.provider_type.value, "organization_id": str(organization_id)},
     )
     await db.flush()
 
-    return ModelProvider(
+    return ModelProviderSchema(
         id=provider.id,
         organization_id=provider.organization_id,
         name=provider.name,
@@ -187,7 +186,7 @@ async def create_provider(
 
 @router.patch(
     "/organizations/{organization_id}/providers/{provider_id}",
-    response_model=ModelProvider,
+    response_model=ModelProviderSchema,
     tags=["Admin"],
 )
 async def update_provider(
@@ -227,14 +226,13 @@ async def update_provider(
         db,
         action=AuditAction.PROVIDER_UPDATE,
         user_id=current_user.id,
-        organization_id=organization_id,
         resource_type="model_provider",
         resource_id=provider.id,
-        details={"name": provider.name, "updated_fields": list(update_data.keys())},
+        details={"name": provider.name, "updated_fields": list(update_data.keys()), "organization_id": str(organization_id)},
     )
     await db.flush()
 
-    return ModelProvider(
+    return ModelProviderSchema(
         id=provider.id,
         organization_id=provider.organization_id,
         name=provider.name,
@@ -286,10 +284,9 @@ async def delete_provider(
         db,
         action=AuditAction.PROVIDER_DELETE,
         user_id=current_user.id,
-        organization_id=organization_id,
         resource_type="model_provider",
         resource_id=provider_id,
-        details={"name": provider.name},
+        details={"name": provider.name, "organization_id": str(organization_id)},
     )
     await db.flush()
 
@@ -340,10 +337,9 @@ async def update_settings(
         db,
         action=AuditAction.SETTINGS_CHANGE,
         user_id=current_user.id,
-        organization_id=organization_id,
         resource_type="organization",
         resource_id=organization_id,
-        details={"updated_keys": list(request.keys())},
+        details={"updated_keys": list(request.keys()), "organization_id": str(organization_id)},
     )
     await db.flush()
     return merged
@@ -354,7 +350,7 @@ async def update_settings(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/system/providers", response_model=List[ModelProvider], tags=["Admin"])
+@router.get("/system/providers", response_model=List[ModelProviderSchema], tags=["Admin"])
 async def list_all_providers(
     current_user: User = Depends(get_current_superuser),
     db: AsyncSession = Depends(get_db_session),
@@ -363,7 +359,7 @@ async def list_all_providers(
     result = await db.execute(select(ModelProvider).order_by(ModelProvider.organization_id, ModelProvider.priority.desc()))
     providers = list(result.scalars().all())
     return [
-        ModelProvider(
+        ModelProviderSchema(
             id=p.id,
             organization_id=p.organization_id,
             name=p.name,

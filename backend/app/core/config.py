@@ -122,6 +122,23 @@ class Settings(BaseSettings):
     # Projects storage
     projects_root: str = "/workspace/projects"
 
+    # Execution backend: "local" or "docker"
+    execution_backend: str = Field(default="local", pattern="^(local|docker)$")
+
+    # Workspace security for local execution
+    workspace_roots: list[str] = Field(
+        default=["/workspace/projects"],
+        description="Allowed workspace root directories for local command execution",
+    )
+    execution_max_output_bytes: int = Field(
+        default=1024 * 1024,
+        description="Maximum command output bytes before truncation",
+    )
+    execution_env_sanitize: bool = Field(
+        default=True,
+        description="Strip sensitive environment variables from child process environment",
+    )
+
     # AI Providers
     openai_api_key: Optional[str] = None
     openai_org_id: Optional[str] = None

@@ -89,7 +89,7 @@ async def login(
         access_token=tokens.access_token,
         token_type="Bearer",
         expires_in=settings.access_token_expire_minutes * 60,
-        refresh_token=tokens.refresh_token if request_body.remember_me else None,
+        refresh_token=tokens.refresh_token,
     )
 
 

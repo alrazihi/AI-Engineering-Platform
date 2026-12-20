@@ -24,7 +24,7 @@ from app.schemas.auth import (
     TerminalCommand as TerminalCommandSchema, CommandExecute, CommandResult
 )
 
-router = APIRouter(prefix="/terminal", tags=["Terminal"])
+router = APIRouter(tags=["Terminal"])
 
 
 async def _verify_environment_access(

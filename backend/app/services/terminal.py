@@ -14,7 +14,10 @@ Security guarantees:
 """
 
 import asyncio
+import os
+import re
 import shlex
+import signal
 import subprocess
 import uuid
 from collections.abc import Callable
@@ -158,7 +161,7 @@ def execute_command_secure(
         )
         stdout, stderr = proc.communicate(timeout=timeout)
         return ExecutionResult(
-            exit_code=proc.returncode or 127,
+            exit_code=proc.returncode if proc.returncode is not None else 127,
             stdout=stdout or "",
             stderr=stderr or "",
             duration_ms=int((datetime.now(timezone.utc) - datetime.now(timezone.utc)).total_seconds() * 1000),
@@ -372,6 +375,318 @@ class DockerManager:
             return {}
 
 
+# ============================================================================
+# Local Execution Provider (native host execution, no Docker required)
+# ============================================================================
+
+# Sensitive environment variable patterns that must never be leaked to
+# child processes, terminal output, or agent context.
+_SENSITIVE_ENV_PATTERNS = [
+    re.compile(p, re.IGNORECASE)
+    for p in [
+        ".*KEY.*", ".*SECRET.*", ".*TOKEN.*", ".*PASSWORD.*", ".*CREDENTIAL.*",
+        ".*AWS.*", ".*GITHUB.*", ".*GITLAB.*", ".*OPENROUTER.*", ".*OPENAI.*",
+        ".*ANTHROPIC.*", ".*SSH.*", ".*PRIVATE.*", ".*PWD.*",
+    ]
+]
+
+
+def _is_sensitive_env_var(name: str) -> bool:
+    """Return True if the environment variable name matches a sensitive pattern."""
+    return any(p.match(name) for p in _SENSITIVE_ENV_PATTERNS)
+
+
+def _sanitize_environment(
+    environment: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Build a safe child-process environment, stripping sensitive variables.
+
+    Only essential system variables are carried over. Any caller-supplied
+    variables matching sensitive patterns are dropped.
+    """
+    safe_env: dict[str, str] = {}
+    # Essential system variables (Windows and POSIX)
+    for key in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "COMSPEC"):
+        val = os.environ.get(key)
+        if val:
+            safe_env[key] = val
+    if environment:
+        for key, val in environment.items():
+            if not _is_sensitive_env_var(key):
+                safe_env[key] = str(val)
+    return safe_env
+
+
+def _validate_workspace_path(
+    workdir: str, workspace_roots: list[str]
+) -> str:
+    """Resolve and validate that ``workdir`` is within an allowed workspace root.
+
+    Uses ``os.path.realpath`` to resolve symlinks and ``..`` components,
+    preventing path-traversal and symlink-escape attacks.
+    """
+    resolved = os.path.realpath(workdir)
+    for root in workspace_roots:
+        resolved_root = os.path.realpath(root)
+        if resolved == resolved_root or resolved.startswith(
+            resolved_root + os.sep
+        ):
+            return resolved
+    raise ValueError(
+        f"Work directory is outside allowed workspace roots: {workdir}"
+    )
+
+
+class LocalExecutionProvider:
+    """Native host execution provider for local command execution.
+
+    Runs commands directly on the host inside a restricted workspace root.
+    No container isolation is provided; security is enforced through
+    workspace path validation, command permissioning, environment
+    sanitization, timeouts, and output limits.
+    """
+
+    def __init__(
+        self,
+        workspace_roots: list[str] | None = None,
+        max_output_bytes: int = 1024 * 1024,
+        sanitize_env: bool = True,
+        default_timeout: int = 300,
+    ) -> None:
+        self.workspace_roots = workspace_roots or ["/workspace/projects"]
+        self.max_output_bytes = max_output_bytes
+        self.sanitize_env = sanitize_env
+        self.default_timeout = default_timeout
+        self._processes: dict[str, subprocess.Popen[str]] = {}
+
+    def is_available(self) -> bool:
+        """Local execution is always available on the host."""
+        return True
+
+    def validate_workdir(self, workdir: str) -> str:
+        """Validate that ``workdir`` is within an allowed workspace root."""
+        return _validate_workspace_path(workdir, self.workspace_roots)
+
+    def execute_command(
+        self,
+        command: str,
+        workdir: str,
+        timeout: int = 30,
+        environment: dict[str, str] | None = None,
+    ) -> ExecutionResult:
+        """Execute a command locally with workspace restrictions."""
+        allowed, reason = check_command_permission(command)
+        if allowed is PermissionResult.DENIED:
+            return ExecutionResult(
+                exit_code=127,
+                stdout="",
+                stderr=f"Command rejected: {reason}",
+                duration_ms=0,
+            )
+
+        try:
+            resolved_workdir = self.validate_workdir(workdir)
+        except ValueError as exc:
+            return ExecutionResult(
+                exit_code=127, stdout="", stderr=str(exc), duration_ms=0,
+            )
+
+        env = (
+            _sanitize_environment(environment)
+            if self.sanitize_env
+            else (environment or os.environ.copy())
+        )
+
+        start_time = datetime.now(timezone.utc)
+        proc: subprocess.Popen[str] | None = None
+        try:
+            proc = subprocess.Popen(
+                shlex.split(command),
+                shell=False,
+                cwd=resolved_workdir,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+                bufsize=1,
+            )
+            proc_id = str(uuid.uuid4())
+            self._processes[proc_id] = proc
+
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                return ExecutionResult(
+                    exit_code=-1,
+                    stdout="",
+                    stderr=f"Command timed out after {timeout}s and was terminated",
+                    duration_ms=int(timeout * 1000),
+                    timed_out=True,
+                    terminated=True,
+                )
+            finally:
+                self._processes.pop(proc_id, None)
+
+            end_time = datetime.now(timezone.utc)
+            duration_ms = int(
+                (end_time - start_time).total_seconds() * 1000
+            )
+
+            stdout = stdout or ""
+            stderr = stderr or ""
+            if len(stdout) > self.max_output_bytes:
+                stdout = stdout[: self.max_output_bytes] + "\n[Output truncated]"
+            if len(stderr) > self.max_output_bytes:
+                stderr = stderr[: self.max_output_bytes] + "\n[Output truncated]"
+
+            return ExecutionResult(
+                exit_code=proc.returncode if proc.returncode is not None else 127,
+                stdout=stdout,
+                stderr=stderr,
+                duration_ms=duration_ms,
+                timed_out=False,
+                terminated=False,
+            )
+        except Exception as exc:
+            if proc:
+                proc.kill()
+            return ExecutionResult(
+                exit_code=-1, stdout="", stderr=str(exc), duration_ms=0,
+            )
+
+    def stream_command_output(
+        self,
+        command: str,
+        workdir: str,
+        timeout: int = 30,
+        on_output: Callable[[str], None] | None = None,
+        environment: dict[str, str] | None = None,
+    ) -> ExecutionResult:
+        """Execute a command and stream output incrementally via callback."""
+        allowed, reason = check_command_permission(command)
+        if allowed is PermissionResult.DENIED:
+            return ExecutionResult(
+                exit_code=127,
+                stdout="",
+                stderr=f"Command rejected: {reason}",
+                duration_ms=0,
+            )
+
+        try:
+            resolved_workdir = self.validate_workdir(workdir)
+        except ValueError as exc:
+            return ExecutionResult(
+                exit_code=127, stdout="", stderr=str(exc), duration_ms=0,
+            )
+
+        env = (
+            _sanitize_environment(environment)
+            if self.sanitize_env
+            else (environment or os.environ.copy())
+        )
+
+        start_time = datetime.now(timezone.utc)
+        stdout_chunks: list[str] = []
+        proc: subprocess.Popen[str] | None = None
+
+        try:
+            proc = subprocess.Popen(
+                shlex.split(command),
+                shell=False,
+                cwd=resolved_workdir,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                env=env,
+                bufsize=1,
+            )
+
+            proc_id = str(uuid.uuid4())
+            self._processes[proc_id] = proc
+
+            try:
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    text = line
+                    stdout_chunks.append(text)
+                    if on_output:
+                        on_output(text)
+                    if sum(len(c) for c in stdout_chunks) > self.max_output_bytes:
+                        proc.terminate()
+                        break
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+            finally:
+                self._processes.pop(proc_id, None)
+
+            end_time = datetime.now(timezone.utc)
+            duration_ms = int(
+                (end_time - start_time).total_seconds() * 1000
+            )
+
+            stdout_text = "".join(stdout_chunks)
+            if len(stdout_text) > self.max_output_bytes:
+                stdout_text = (
+                    stdout_text[: self.max_output_bytes] + "\n[Output truncated]"
+                )
+
+            return ExecutionResult(
+                exit_code=proc.returncode if proc.returncode is not None else 127,
+                stdout=stdout_text,
+                stderr="",
+                duration_ms=duration_ms,
+                timed_out=False,
+                terminated=False,
+            )
+        except Exception as exc:
+            if proc:
+                proc.kill()
+            return ExecutionResult(
+                exit_code=-1,
+                stdout="".join(stdout_chunks),
+                stderr=str(exc),
+                duration_ms=0,
+            )
+
+    def terminate_process(self, proc_id: str) -> bool:
+        """Terminate a running process by its tracked ID."""
+        proc = self._processes.get(proc_id)
+        if proc:
+            try:
+                proc.terminate()
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            finally:
+                self._processes.pop(proc_id, None)
+            return True
+        return False
+
+    def cleanup(self) -> None:
+        """Terminate all tracked processes."""
+        for proc_id in list(self._processes.keys()):
+            self.terminate_process(proc_id)
+
+
+# Global local execution provider
+local_execution_provider = LocalExecutionProvider(
+    workspace_roots=settings.workspace_roots,
+    max_output_bytes=settings.execution_max_output_bytes,
+    sanitize_env=settings.execution_env_sanitize,
+    default_timeout=settings.execution_default_timeout,
+)
+
+
 # Global docker manager
 docker_manager = DockerManager()
 
@@ -552,7 +867,12 @@ class ExecutionEnvironmentService:
         return env
 
     async def start_environment(self, environment_id: UUID) -> ExecutionEnvironment:
-        """Start an execution environment."""
+        """Start an execution environment.
+
+        When ``execution_backend`` is ``"local"``, no Docker container is
+        created; the environment is marked as running and commands execute
+        natively on the host inside the project workspace.
+        """
         result = await self.db.execute(
             select(ExecutionEnvironment).where(ExecutionEnvironment.id == environment_id)
         )
@@ -561,6 +881,14 @@ class ExecutionEnvironmentService:
             raise ValueError("Environment not found")
 
         if env.status == "running":
+            return env
+
+        if settings.execution_backend == "local":
+            # Local execution: no container needed. Mark as running with a
+            # sentinel container_id so the rest of the service knows it is active.
+            env.status = "running"
+            env.container_id = "local"
+            await self.db.flush()
             return env
 
         image = env.image
@@ -606,7 +934,7 @@ class ExecutionEnvironmentService:
         if not env:
             raise ValueError("Environment not found")
 
-        if env.container_id:
+        if env.container_id and env.container_id != "local":
             docker_manager.stop_container(env.container_id)
             docker_manager.remove_container(env.container_id)
 
@@ -736,8 +1064,8 @@ class TerminalService:
             select(ExecutionEnvironment).where(ExecutionEnvironment.id == session.environment_id)
         )
         env = env.scalar_one_or_none()
-        if not env or not env.container_id:
-            raise ValueError("Environment not running")
+        if not env:
+            raise ValueError("Environment not found")
 
         # Check command permission
         allowed, reason = check_command_permission(command)
@@ -772,18 +1100,28 @@ class TerminalService:
 
         start_time = datetime.now(timezone.utc)
 
-        if not env.container_id or not docker_manager.is_available():
-            raise RuntimeError(
-                "Docker sandbox is required for command execution but is not available. "
-                "Start Docker and ensure a running execution environment container exists."
+        if settings.execution_backend == "local":
+            result = local_execution_provider.execute_command(
+                command=command,
+                workdir=env.working_directory,
+                timeout=timeout,
+                environment=env.environment_variables,
             )
-
-        exit_code, stdout, stderr = docker_manager.exec_command(
-            container_id=env.container_id,
-            command=command,
-            workdir=env.working_directory,
-            environment=env.environment_variables,
-        )
+            exit_code = result.exit_code
+            stdout = result.stdout
+            stderr = result.stderr
+        else:
+            if not env.container_id or not docker_manager.is_available():
+                raise RuntimeError(
+                    "Docker sandbox is required for command execution but is not available. "
+                    "Start Docker and ensure a running execution environment container exists."
+                )
+            exit_code, stdout, stderr = docker_manager.exec_command(
+                container_id=env.container_id,
+                command=command,
+                workdir=env.working_directory,
+                environment=env.environment_variables,
+            )
 
         end_time = datetime.now(timezone.utc)
         duration_ms = int((end_time - start_time).total_seconds() * 1000)
@@ -852,7 +1190,19 @@ class TerminalService:
             select(ExecutionEnvironment).where(ExecutionEnvironment.id == session.environment_id)
         )
         env = env.scalar_one_or_none()
-        if not env or not env.container_id:
+        if not env:
+            raise ValueError("Environment not found")
+
+        if settings.execution_backend == "local":
+            return local_execution_provider.stream_command_output(
+                command=command,
+                workdir=env.working_directory,
+                timeout=timeout,
+                on_output=on_output,
+                environment=env.environment_variables,
+            )
+
+        if not env.container_id:
             raise ValueError("Environment not running")
 
         if not docker_manager.is_available():

@@ -282,8 +282,11 @@ class TerminalSessionBase(BaseModel):
     rows: int = 24
 
 
-class TerminalSessionCreate(TerminalSessionBase):
-    pass
+class TerminalSessionCreate(BaseModel):
+    name: str
+    shell: str = "bash"
+    cols: int = 80
+    rows: int = 24
 
 
 class TerminalSession(TerminalSessionBase):
@@ -568,7 +571,7 @@ class ProjectBase(BaseModel):
 
 
 class ProjectCreate(ProjectBase):
-    workspace_id: UUID
+    """workspace_id is provided as a query parameter by the create_project endpoint."""
 
 
 class ProjectUpdate(BaseModel):
