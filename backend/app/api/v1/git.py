@@ -13,7 +13,7 @@ from app.models.models import User, Project
 from app.schemas.auth import GitCommitRequest, GitPushRequest, GitPullRequest
 from app.services.git import GitService
 
-router = APIRouter(prefix="/git", tags=["Git"])
+router = APIRouter(tags=["Git"])
 
 
 @router.get("/projects/{project_id}/status")
@@ -30,7 +30,7 @@ async def get_git_status(
     await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
-    return service.get_status(project_id)
+    return await service.get_status(project_id)
 
 
 @router.get("/projects/{project_id}/diff")
@@ -49,7 +49,7 @@ async def get_git_diff(
     await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
-    return service.get_diff(project_id, staged=staged, file_path=file)
+    return await service.get_diff(project_id, staged=staged, file_path=file)
 
 
 @router.post("/projects/{project_id}/commit")
@@ -67,7 +67,7 @@ async def create_commit(
     await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
-    result = service.commit(
+    result = await service.commit(
         project_id=project_id,
         message=request.message,
         files=request.files,
@@ -96,7 +96,7 @@ async def push_commits(
     await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
-    result = service.push(
+    result = await service.push(
         project_id=project_id,
         remote=request.remote,
         branch=request.branch,
@@ -125,7 +125,7 @@ async def pull_changes(
     await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
-    result = service.pull(
+    result = await service.pull(
         project_id=project_id,
         remote=request.remote,
         branch=request.branch,
@@ -152,7 +152,7 @@ async def list_branches(
     await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
-    return service.list_branches(project_id)
+    return await service.list_branches(project_id)
 
 
 @router.get("/projects/{project_id}/commits")
@@ -172,7 +172,7 @@ async def list_commits(
     await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
-    return service.list_commits(project_id, branch=branch, path=path, limit=limit)
+    return await service.list_commits(project_id, branch=branch, path=path, limit=limit)
 
 
 @router.post("/projects/{project_id}/stage")
@@ -190,7 +190,7 @@ async def stage_files(
     await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
-    result = service.stage_files(project_id, request.get("files", []))
+    result = await service.stage_files(project_id, request.get("files", []))
     
     if "error" in result:
         raise HTTPException(status_code=400, detail=result["error"])
@@ -213,7 +213,7 @@ async def unstage_files(
     await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
-    result = service.unstage_files(project_id, request.get("files", []))
+    result = await service.unstage_files(project_id, request.get("files", []))
     
     if "error" in result:
         raise HTTPException(status_code=400, detail=result["error"])
@@ -237,7 +237,7 @@ async def checkout_branch(
     await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
-    result = service.checkout_branch(project_id, branch, create_new=create_new)
+    result = await service.checkout_branch(project_id, branch, create_new=create_new)
     
     if "error" in result:
         raise HTTPException(status_code=400, detail=result["error"])
@@ -260,7 +260,7 @@ async def revert_commit(
     await _verify_project_access(project_id, current_user, db)
     
     service = GitService(db)
-    result = service.revert_commit(project_id, request.get("sha"))
+    result = await service.revert_commit(project_id, request.get("sha"))
     
     if "error" in result:
         raise HTTPException(status_code=400, detail=result["error"])

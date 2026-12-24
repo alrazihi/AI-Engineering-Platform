@@ -77,10 +77,10 @@ class GitService:
     def __init__(self, db: AsyncSession):
         self.db = db
     
-    def _get_repo(self, project_id: UUID) -> Optional[Repo]:
+    async def _get_repo(self, project_id: UUID) -> Optional[Repo]:
         """Get Git repository for a project."""
         repos_path = Path(settings.projects_root) / str(project_id) / "repos"
-        result = self.db.execute(select(Repository).where(Repository.project_id == project_id))
+        result = await self.db.execute(select(Repository).where(Repository.project_id == project_id))
         repo = result.scalar_one_or_none()
         if not repo:
             return None
@@ -94,9 +94,9 @@ class GitService:
         except Exception:
             return None
     
-    def get_status(self, project_id: UUID) -> Dict[str, Any]:
+    async def get_status(self, project_id: UUID) -> Dict[str, Any]:
         """Get Git status."""
-        repo = self._get_repo(project_id)
+        repo = await self._get_repo(project_id)
         if not repo:
             return {"error": "Repository not found"}
         
@@ -152,9 +152,9 @@ class GitService:
         }
         return statuses.get(char, 'unknown')
     
-    def get_diff(self, project_id: UUID, staged: bool = False, file_path: Optional[str] = None) -> Dict[str, Any]:
+    async def get_diff(self, project_id: UUID, staged: bool = False, file_path: Optional[str] = None) -> Dict[str, Any]:
         """Get Git diff."""
-        repo = self._get_repo(project_id)
+        repo = await self._get_repo(project_id)
         if not repo:
             return {"error": "Repository not found"}
         
@@ -223,7 +223,7 @@ class GitService:
         except Exception as e:
             return {"error": str(e)}
     
-    def commit(
+    async def commit(
         self,
         project_id: UUID,
         message: str,
@@ -232,7 +232,7 @@ class GitService:
         signoff: bool = False,
     ) -> Dict[str, Any]:
         """Create a commit."""
-        repo = self._get_repo(project_id)
+        repo = await self._get_repo(project_id)
         if not repo:
             return {"error": "Repository not found"}
         
@@ -259,7 +259,7 @@ class GitService:
         except Exception as e:
             return {"error": str(e)}
     
-    def push(
+    async def push(
         self,
         project_id: UUID,
         remote: str = "origin",
@@ -268,7 +268,7 @@ class GitService:
         tags: bool = False,
     ) -> Dict[str, Any]:
         """Push commits."""
-        repo = self._get_repo(project_id)
+        repo = await self._get_repo(project_id)
         if not repo:
             return {"error": "Repository not found"}
         
@@ -286,7 +286,7 @@ class GitService:
         except Exception as e:
             return {"error": str(e)}
     
-    def pull(
+    async def pull(
         self,
         project_id: UUID,
         remote: str = "origin",
@@ -294,7 +294,7 @@ class GitService:
         rebase: bool = False,
     ) -> Dict[str, Any]:
         """Pull changes."""
-        repo = self._get_repo(project_id)
+        repo = await self._get_repo(project_id)
         if not repo:
             return {"error": "Repository not found"}
         
@@ -310,9 +310,9 @@ class GitService:
         except Exception as e:
             return {"error": str(e)}
     
-    def list_branches(self, project_id: UUID) -> List[Dict[str, Any]]:
+    async def list_branches(self, project_id: UUID) -> List[Dict[str, Any]]:
         """List branches."""
-        repo = self._get_repo(project_id)
+        repo = await self._get_repo(project_id)
         if not repo:
             return [{"error": "Repository not found"}]
         
@@ -341,7 +341,7 @@ class GitService:
         except Exception as e:
             return [{"error": str(e)}]
     
-    def list_commits(
+    async def list_commits(
         self,
         project_id: UUID,
         branch: Optional[str] = None,
@@ -349,7 +349,7 @@ class GitService:
         limit: int = 50,
     ) -> List[Dict[str, Any]]:
         """List commits."""
-        repo = self._get_repo(project_id)
+        repo = await self._get_repo(project_id)
         if not repo:
             return [{"error": "Repository not found"}]
         
@@ -374,9 +374,9 @@ class GitService:
         except Exception as e:
             return [{"error": str(e)}]
     
-    def stage_files(self, project_id: UUID, files: List[str]) -> Dict[str, Any]:
+    async def stage_files(self, project_id: UUID, files: List[str]) -> Dict[str, Any]:
         """Stage files."""
-        repo = self._get_repo(project_id)
+        repo = await self._get_repo(project_id)
         if not repo:
             return {"error": "Repository not found"}
         
@@ -386,9 +386,9 @@ class GitService:
         except Exception as e:
             return {"error": str(e)}
     
-    def unstage_files(self, project_id: UUID, files: List[str]) -> Dict[str, Any]:
+    async def unstage_files(self, project_id: UUID, files: List[str]) -> Dict[str, Any]:
         """Unstage files."""
-        repo = self._get_repo(project_id)
+        repo = await self._get_repo(project_id)
         if not repo:
             return {"error": "Repository not found"}
         
@@ -399,9 +399,9 @@ class GitService:
         except Exception as e:
             return {"error": str(e)}
     
-    def checkout_branch(self, project_id: UUID, branch_name: str, create_new: bool = False) -> Dict[str, Any]:
+    async def checkout_branch(self, project_id: UUID, branch_name: str, create_new: bool = False) -> Dict[str, Any]:
         """Checkout a branch."""
-        repo = self._get_repo(project_id)
+        repo = await self._get_repo(project_id)
         if not repo:
             return {"error": "Repository not found"}
         
@@ -433,9 +433,9 @@ class GitService:
         except Exception as e:
             return {"error": str(e)}
     
-    def revert_commit(self, project_id: UUID, commit_sha: str) -> Dict[str, Any]:
+    async def revert_commit(self, project_id: UUID, commit_sha: str) -> Dict[str, Any]:
         """Revert a commit."""
-        repo = self._get_repo(project_id)
+        repo = await self._get_repo(project_id)
         if not repo:
             return {"error": "Repository not found"}
         

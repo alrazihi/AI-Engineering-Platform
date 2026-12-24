@@ -20,7 +20,7 @@ from app.services.events import connection_manager, create_event_bus
 from app.core.config import settings
 from app.services.auth import decode_token
 
-router = APIRouter(prefix="/agents", tags=["Agents"])
+router = APIRouter(tags=["Agents"])
 
 
 @router.post("/projects/{project_id}/tasks", response_model=AgentTaskSchema, status_code=status.HTTP_201_CREATED)
