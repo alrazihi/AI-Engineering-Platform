@@ -208,7 +208,7 @@ async def semantic_search(
         "items": [
             {
                 "type": "text",
-                "score": 0.0,  # Would calculate from distance
+                "score": r.get("score", 0.0),
                 "file_path": r.get("path", ""),
                 "line_start": r.get("start_line", 0),
                 "line_end": r.get("end_line", 0),
