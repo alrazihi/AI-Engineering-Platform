@@ -139,6 +139,11 @@ class ApiService {
     return response.data
   }
 
+  async createSampleProject(workspaceId: string) {
+    const response = await this.client.post('/projects/sample', null, { params: { workspace_id: workspaceId } })
+    return response.data
+  }
+
   async getProject(projectId: string) {
     const response = await this.client.get(`/projects/${projectId}`)
     return response.data

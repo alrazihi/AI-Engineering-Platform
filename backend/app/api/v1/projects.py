@@ -15,6 +15,11 @@ from app.schemas.auth import Project as ProjectSchema, ProjectCreate, ProjectUpd
 router = APIRouter()
 
 
+SAMPLE_PROJECT_NAME = "Apple Watch"
+SAMPLE_PROJECT_SLUG = "apple-watch"
+SAMPLE_PROJECT_DESCRIPTION = "Sample Apple Watch project"
+
+
 @router.get("", response_model=list[ProjectSchema])
 async def list_projects(
     workspace_id: UUID,
@@ -79,6 +84,49 @@ async def create_project(
     await db.flush()
 
     # Add creator as owner
+    member = ProjectMember(
+        project_id=project.id,
+        user_id=current_user.id,
+        role="owner",
+    )
+    db.add(member)
+    await db.flush()
+    await db.refresh(project)
+    return project
+
+
+@router.post("/sample", response_model=ProjectSchema, status_code=status.HTTP_201_CREATED)
+async def create_sample_project(
+    workspace_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Create the sample project 'Apple Watch'."""
+    from sqlalchemy import select
+    result = await db.execute(
+        select(WorkspaceMember)
+        .where(WorkspaceMember.workspace_id == workspace_id)
+        .where(WorkspaceMember.user_id == current_user.id)
+        .where(WorkspaceMember.role.in_(["owner", "admin", "member"]))
+    )
+    if not result.scalar_one_or_none():
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No permission to create projects")
+
+    existing = await db.execute(
+        select(Project).where(Project.workspace_id == workspace_id).where(Project.slug == SAMPLE_PROJECT_SLUG)
+    )
+    if existing.scalar_one_or_none():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Sample project already exists in this workspace")
+
+    project = Project(
+        workspace_id=workspace_id,
+        name=SAMPLE_PROJECT_NAME,
+        slug=SAMPLE_PROJECT_SLUG,
+        description=SAMPLE_PROJECT_DESCRIPTION,
+    )
+    db.add(project)
+    await db.flush()
+
     member = ProjectMember(
         project_id=project.id,
         user_id=current_user.id,

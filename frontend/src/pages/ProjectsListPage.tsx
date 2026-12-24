@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Plus, FolderGit2, Folder } from 'lucide-react'
+import { Plus, FolderGit2, Folder, Sparkles } from 'lucide-react'
 import { api } from '../services/api'
 import { useDebouncedSearch } from '../hooks/useDebounce'
 
@@ -97,6 +97,20 @@ export function ProjectsListPage() {
     }
   }
 
+  const handleCreateSampleProject = async () => {
+    if (!selectedWorkspace) return
+
+    try {
+      setCreating(true)
+      const project = await api.createSampleProject(selectedWorkspace)
+      navigate(`/projects/${project.id}`)
+    } catch (err: any) {
+      setError(err.response?.data?.detail || 'Failed to create sample project')
+    } finally {
+      setCreating(false)
+    }
+  }
+
   return (
     <div className="max-w-7xl mx-auto space-y-6">
       <div className="flex items-center justify-between gap-4">
@@ -104,14 +118,24 @@ export function ProjectsListPage() {
           <h1 className="text-2xl font-bold text-dark-text">Projects</h1>
           <p className="text-dark-textSecondary mt-1">Manage your projects</p>
         </div>
-        <button
-          onClick={() => setShowCreateDialog(true)}
-          className="btn-primary"
-          disabled={!selectedWorkspace}
-        >
-          <Plus className="h-4 w-4" />
-          New Project
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={handleCreateSampleProject}
+            className="btn-secondary"
+            disabled={!selectedWorkspace || creating}
+          >
+            <Sparkles className="h-4 w-4" />
+            Sample Project
+          </button>
+          <button
+            onClick={() => setShowCreateDialog(true)}
+            className="btn-primary"
+            disabled={!selectedWorkspace}
+          >
+            <Plus className="h-4 w-4" />
+            New Project
+          </button>
+        </div>
       </div>
 
       {workspaces.length > 1 && (
