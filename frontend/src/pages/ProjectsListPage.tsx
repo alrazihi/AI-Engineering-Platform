@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Plus, FolderGit2, Folder, Sparkles } from 'lucide-react'
+import { Plus, FolderGit2, Folder, Sparkles, Search } from 'lucide-react'
 import { api } from '../services/api'
 import { useDebouncedSearch } from '../hooks/useDebounce'
 
@@ -160,7 +160,9 @@ export function ProjectsListPage() {
         <div className="panel-body">
           <div className="flex items-center gap-3">
             <div className="relative flex-1 max-w-md">
-              <div className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-dark-textMuted" />
+              <div className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-dark-textMuted">
+                <Search className="h-4 w-4" />
+              </div>
               <input
                 type="search"
                 placeholder="Search projects..."
