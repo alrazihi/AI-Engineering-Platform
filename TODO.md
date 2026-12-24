@@ -16,6 +16,7 @@
 - **Docs updated**: IMPLEMENTATION_STATUS.md, END_TO_END_ACCEPTANCE.md, INTERACTIVE_ELEMENTS_AUDIT.md, KNOWN_LIMITATIONS.md.
 - **Docker sandboxing** commit pushed (44efe04).
 - **Backend build/test**: 73 passed, 2 skipped (pre-conversation state); re-ran auth tests and all 13 passed.
+- **Sample project endpoint**: `POST /projects/sample` creates an 'Apple Watch' project in a workspace (403 without workspace membership, 409 if already present); frontend `api.createSampleProject` + Sample Project button on ProjectsListPage verified end-to-end (create 201, duplicate 409, outsider 403).
 
 ## Active
 - (none)
