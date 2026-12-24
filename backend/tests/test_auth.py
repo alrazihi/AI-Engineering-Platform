@@ -131,7 +131,7 @@ class TestAuthService:
         assert user.full_name == "New User"
         assert user.is_active is not False  # Defaults to True at database level
         assert user.is_verified is not True  # Defaults to False at database level
-        mock_db.add.assert_called_once()
+        assert mock_db.add.call_count == 5
         mock_db.flush.assert_called()
     
     @pytest.mark.asyncio

@@ -41,12 +41,15 @@ async def register(
 ):
     """Register a new user."""
     auth_service = AuthService(db)
-    user = await auth_service.register(
-        email=request_body.email,
-        username=request_body.username,
-        password=request_body.password,
-        full_name=request_body.full_name,
-    )
+    try:
+        user = await auth_service.register(
+            email=request_body.email,
+            username=request_body.username,
+            password=request_body.password,
+            full_name=request_body.full_name,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     return user
 
 

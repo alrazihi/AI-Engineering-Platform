@@ -14,7 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
 
 from app.core.config import settings
-from app.models.models import User, UserSession
+from app.models.models import (
+    User,
+    UserSession,
+    Organization,
+    OrganizationMember,
+    Workspace,
+    WorkspaceMember,
+)
 from app.schemas.auth import MFASetupResponse
 from app.services.secrets import encrypt_secret, decrypt_secret
 
@@ -126,6 +133,45 @@ class AuthService:
         self.db.add(user)
         await self.db.flush()
         await self.db.refresh(user)
+
+        # Auto-provision a default organization + workspace so new users
+        # can create projects immediately (the UI requires a workspace).
+        org = Organization(
+            name=f"{username}'s Organization",
+            slug=f"{username}-org",
+            description="Default personal organization",
+        )
+        self.db.add(org)
+        await self.db.flush()
+
+        self.db.add(
+            OrganizationMember(
+                organization_id=org.id,
+                user_id=user.id,
+                role="owner",
+                joined_at=datetime.now(timezone.utc),
+            )
+        )
+        await self.db.flush()
+
+        workspace = Workspace(
+            organization_id=org.id,
+            name="General",
+            slug="general",
+            description="Default workspace",
+        )
+        self.db.add(workspace)
+        await self.db.flush()
+
+        self.db.add(
+            WorkspaceMember(
+                workspace_id=workspace.id,
+                user_id=user.id,
+                role="owner",
+            )
+        )
+        await self.db.flush()
+
         return user
 
     async def login(
