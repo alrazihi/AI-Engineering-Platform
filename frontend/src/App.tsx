@@ -10,6 +10,11 @@ import { ProjectPage } from './pages/ProjectPage'
 import { ProjectsListPage } from './pages/ProjectsListPage'
 import { RepositoriesPage } from './pages/RepositoriesPage'
 import { AdminPanel } from './pages/AdminPanel'
+import { TerminalPage } from './pages/TerminalPage'
+import { AssistantPage } from './pages/AssistantPage'
+import { GitPage } from './pages/GitPage'
+import { MemoryPage } from './pages/MemoryPage'
+import { SettingsPage } from './pages/SettingsPage'
 import { ProtectedRoute } from './components/ProtectedRoute'
 
 export function App() {
@@ -25,6 +30,11 @@ export function App() {
             <Route path="/projects" element={<ProjectsListPage />} />
             <Route path="/projects/:projectId/*" element={<ProjectPage />} />
             <Route path="/repositories" element={<RepositoriesPage />} />
+            <Route path="/terminal" element={<TerminalPage />} />
+            <Route path="/assistant" element={<AssistantPage />} />
+            <Route path="/git" element={<GitPage />} />
+            <Route path="/memory" element={<MemoryPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
             <Route path="/admin" element={<AdminPanel />} />
           </Route>
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
