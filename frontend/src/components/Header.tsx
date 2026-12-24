@@ -2,7 +2,7 @@ import { Menu, Bell, Search, User, LogOut, ChevronDown } from 'lucide-react'
 import { useState, useRef, useEffect } from 'react'
 import { useAuthStore } from '../store/authStore'
 
-export function Header({ onLogout }: { onLogout: () => void }) {
+export function Header({ onLogout, setSidebarOpen }: { onLogout: () => void; setSidebarOpen: (open: boolean) => void }) {
   const [showProfileMenu, setShowProfileMenu] = useState(false)
   const [showNotifications, setShowNotifications] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -26,7 +26,7 @@ export function Header({ onLogout }: { onLogout: () => void }) {
   return (
     <header className="h-12 flex items-center justify-between px-4 border-b border-dark-border bg-dark-bgSecondary/80 backdrop-blur-md z-10">
       <div className="flex items-center gap-4">
-        <button className="btn-ghost p-2 lg:hidden" aria-label="Open menu">
+        <button className="btn-ghost p-2 lg:hidden" aria-label="Open menu" onClick={() => setSidebarOpen(true)}>
           <Menu className="h-5 w-5" />
         </button>
 
