@@ -161,7 +161,7 @@ class AgentTask(AgentTaskBase):
     completed_at: Optional[datetime] = None
     total_tokens: int
     total_cost: float
-    metadata: Dict[str, Any]
+    task_model_metadata: Dict[str, Any]
     created_at: datetime
     updated_at: datetime
 
@@ -615,6 +615,8 @@ class RepositoryProvider(str, enum.Enum):
     github = "github"
     gitlab = "gitlab"
     bitbucket = "bitbucket"
+    azure_devops = "azure_devops"
+    generic = "generic"
     local = "local"
 
 

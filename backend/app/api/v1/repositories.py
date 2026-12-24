@@ -72,16 +72,21 @@ async def create_repository(
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Repository name already taken in this project")
 
-    slug = request.slug or request.name.lower().replace(" ", "-")
+    external_id = request.external_id or f"{request.provider}:{request.name}"
+    url = request.url or request.clone_url
+    clone_url = request.clone_url or request.url
+    full_name = request.full_name or request.name
+    if not url or not clone_url:
+        raise HTTPException(status_code=422, detail="Repository url or clone_url is required")
+
     repo = Repository(
         project_id=request.project_id,
         name=request.name,
-        slug=slug,
         provider=request.provider,
-        external_id=request.external_id,
-        url=request.url,
-        full_name=request.full_name,
-        clone_url=request.clone_url,
+        external_id=external_id,
+        url=url,
+        full_name=full_name,
+        clone_url=clone_url,
         ssh_url=request.ssh_url,
         default_branch=request.default_branch,
         description=request.description,

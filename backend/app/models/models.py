@@ -85,6 +85,7 @@ class RepositoryProvider(str, enum.Enum):
     BITBUCKET = "bitbucket"
     AZURE_DEVOPS = "azure_devops"
     GENERIC = "generic"
+    LOCAL = "local"
 
 
 class RepositorySyncStatus(str, enum.Enum):
