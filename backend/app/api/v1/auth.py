@@ -118,7 +118,10 @@ async def refresh(
 ):
     """Refresh access token."""
     auth_service = AuthService(db)
-    tokens = await auth_service.refresh_token(request.refresh_token)
+    try:
+        tokens = await auth_service.refresh_token(request.refresh_token)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e))
     
     # Set new refresh token cookie
     response.set_cookie(
