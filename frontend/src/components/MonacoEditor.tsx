@@ -166,9 +166,9 @@ export function MonacoEditor({
 
   if (!activeFile) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-dark-bg">
-        <div className="text-center text-dark-textMuted">
-          <FileText className="h-12 w-12 mx-auto mb-4 opacity-30" />
+      <div className="flex-1 flex items-center justify-center bg-dark-bg p-4">
+        <div className="text-center text-dark-textMuted py-4">
+          <FileText className="h-12 w-12 mx-auto mb-6 opacity-30" />
           <p className="text-lg">No file opened</p>
           <p className="text-sm mt-1">Select a file from the explorer to start editing</p>
         </div>

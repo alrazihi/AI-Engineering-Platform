@@ -3,7 +3,7 @@ import { useParams, NavLink } from 'react-router-dom'
 import { 
   ChevronRight, FileCode, Terminal, Bot, GitBranch, Search, MoreVertical,
   ChevronLeft, ChevronRight as ChevronRightIcon
-} from 'lucide-react'
+ } from 'lucide-react'
 import { cn } from '../utils/cn'
 import { api } from '../services/api'
 import { MonacoEditor, EditorTabs, FileTree, FileTab, detectLanguage } from '../components/MonacoEditor'
@@ -34,7 +34,9 @@ export function ProjectPage() {
   const [activeSidebarTab, setActiveSidebarTab] = useState('explorer')
   const [activePanelTab, setActivePanelTab] = useState('assistant')
   const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [panelOpen, setPanelOpen] = useState(true)
+  const [panelOpen, setPanelOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  )
   const [sidebarWidth, setSidebarWidth] = useState(280)
   const [panelWidth, setPanelWidth] = useState(320)
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
@@ -359,6 +361,15 @@ export function ProjectPage() {
           >
             <MoreVertical className="h-4 w-4" />
           </button>
+          {!panelOpen && (
+            <button
+              onClick={() => setPanelOpen(true)}
+              className="btn-ghost p-1.5"
+              title="Toggle Panel"
+            >
+              <Bot className="h-4 w-4" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -367,19 +378,19 @@ export function ProjectPage() {
         {/* Sidebar Panel */}
         <div className="relative flex flex-col" style={{ width: sidebarWidth, minWidth: 48, maxWidth: 600 }} role="region" aria-label="Sidebar">
           <div className="h-9 flex items-center border-b border-dark-border bg-dark-bgSecondary px-2">
-            <div className="tabs flex-1">
+            <div className="tabs flex-1 overflow-x-auto scrollbar-hide min-w-0">
               {sidebarTabs.map((tab) => (
                 <button
                   key={tab.id}
                   onClick={() => setActiveSidebarTab(tab.id)}
                   className={cn(
-                    'tab flex-1',
+                    'tab shrink-0 whitespace-nowrap',
                     activeSidebarTab === tab.id && 'tab-active'
                   )}
-                  title={sidebarOpen ? undefined : tab.name}
+                  title={tab.name}
                 >
-                  <tab.icon className="h-4 w-4" />
-                  {sidebarOpen && <span>{tab.name}</span>}
+                  <tab.icon className="h-4 w-4 flex-shrink-0" />
+                  <span className="hidden lg:inline">{tab.name}</span>
                 </button>
               ))}
             </div>
@@ -458,7 +469,7 @@ export function ProjectPage() {
             }}
           >
             <div className="h-full flex items-center justify-center">
-              <div className="w-px h-8 bg-dark-border" />
+              <div className="w-px h-8 bg-transparent hover:bg-primary-500/20" />
             </div>
           </div>
         </div>
@@ -466,11 +477,13 @@ export function ProjectPage() {
         {/* Editor Area */}
         <div className="flex-1 flex flex-col overflow-hidden min-w-0">
           {/* Editor Tabs */}
-          <EditorTabs
-            tabs={openTabs}
-            onTabClick={handleTabClick}
-            onTabClose={handleTabClose}
-          />
+          {openTabs.length > 0 && (
+            <EditorTabs
+              tabs={openTabs}
+              onTabClick={handleTabClick}
+              onTabClose={handleTabClose}
+            />
+          )}
 
           {/* Editor Content */}
           <div className="flex-1 relative overflow-hidden">
@@ -484,33 +497,39 @@ export function ProjectPage() {
         </div>
 
         {/* Right Panel */}
-        <div className="relative flex flex-col" style={{ width: panelWidth, minWidth: 48, maxWidth: 800 }} role="region" aria-label="Panel">
+        <div
+          className={cn('relative flex flex-col', panelOpen ? 'flex' : 'hidden')}
+          style={{ width: panelWidth, minWidth: 48, maxWidth: 800 }}
+          role="region"
+          aria-label="Panel"
+        >
           <div className="h-9 flex items-center justify-between border-b border-dark-border bg-dark-bgSecondary px-2">
-            <div className="tabs flex-1">
+            <div className="flex-1 overflow-x-auto scrollbar-hide min-w-0">
               {panelTabs.map((tab) => (
                 <button
                   key={tab.id}
                   onClick={() => { setActivePanelTab(tab.id); setMaximizedPanel(null); }}
                   className={cn(
-                    'tab flex-1',
-                    activePanelTab === tab.id && 'tab-active'
+                    'flex items-center gap-1.5 px-3 py-1.5 shrink-0 whitespace-nowrap',
+                    activePanelTab === tab.id
+                      ? 'text-dark-text border-primary-500 bg-dark-bg'
+                      : 'text-dark-textSecondary hover:text-dark-text hover:bg-dark-bgTertiary'
                   )}
+                  title={tab.name}
                 >
-                  <tab.icon className="h-4 w-4" />
-                  <span>{tab.name}</span>
+                  <tab.icon className="h-4 w-4 flex-shrink-0" />
+                  <span className="hidden lg:inline">{tab.name}</span>
                 </button>
               ))}
             </div>
             <div className="flex items-center gap-1">
-              {panelOpen && (
-                <button
-                  onClick={() => setPanelOpen(false)}
-                  className="btn-ghost p-1"
-                  title="Collapse Panel"
-                >
-                  <ChevronRightIcon className="h-4 w-4" />
-                </button>
-              )}
+              <button
+                onClick={() => setPanelOpen(false)}
+                className="btn-ghost p-1"
+                title="Hide Panel"
+              >
+                <ChevronRightIcon className="h-4 w-4" />
+              </button>
             </div>
           </div>
 
@@ -597,7 +616,7 @@ export function ProjectPage() {
             }}
           >
             <div className="h-full flex items-center justify-center">
-              <div className="w-px h-8 bg-dark-border" />
+              <div className="w-px h-8 bg-transparent hover:bg-primary-500/20" />
             </div>
           </div>
         </div>
