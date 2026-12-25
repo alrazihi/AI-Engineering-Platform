@@ -167,11 +167,18 @@ export function AIAssistant({
 
   const loadConversations = async () => {
     try {
-      const data = await api.request<{ conversations: Conversation[] }>('GET', `/assistant/conversations`, undefined, { project_id: projectId })
-      setConversations(data.conversations || [])
-      if (data.conversations?.length > 0 && !activeConversationId) {
-        setActiveConversationId(data.conversations[0].id)
-        loadMessages(data.conversations[0].id)
+      const data = await api.request<{ items: any[] }>('GET', `/assistant/projects/${projectId}/conversations`)
+      const items = (data.items || []).map((c: any) => ({
+        id: c.id,
+        title: c.title || 'New Chat',
+        messages: [],
+        createdAt: c.created_at ? new Date(c.created_at) : new Date(),
+        updatedAt: c.updated_at ? new Date(c.updated_at) : new Date(),
+      }))
+      setConversations(items)
+      if (items.length > 0 && !activeConversationId) {
+        setActiveConversationId(items[0].id)
+        loadMessages(items[0].id)
       }
     } catch (err) {
       console.error('Failed to load conversations:', err)
@@ -180,8 +187,15 @@ export function AIAssistant({
 
   const loadMessages = async (conversationId: string) => {
     try {
-      const data = await api.request<ChatMessage[]>('GET', `/assistant/conversations/${conversationId}/messages`)
-      setMessages(data)
+      const response = await api.request<{ items: any[] }>('GET', `/assistant/conversations/${conversationId}/messages`)
+      const mapped = response.items.map((m: any) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        timestamp: m.created_at ? new Date(m.created_at) : new Date(),
+        isStreaming: false,
+      }))
+      setMessages(mapped)
     } catch (err) {
       console.error('Failed to load messages:', err)
     }
@@ -189,12 +203,20 @@ export function AIAssistant({
 
   const createConversation = async () => {
     try {
-      const data = await api.request<{ conversation: Conversation }>('POST', `/assistant/conversations`, { 
+      const c = await api.request<any>('POST', `/assistant/projects/${projectId}/conversations`, {
         project_id: projectId,
         title: 'New Chat'
       })
-      setConversations(prev => [data.conversation, ...prev])
-      setActiveConversationId(data.conversation.id)
+      const now = new Date()
+      const conversation: Conversation = {
+        id: c.id,
+        title: c.title || 'New Chat',
+        messages: [],
+        createdAt: now,
+        updatedAt: now,
+      }
+      setConversations(prev => [conversation, ...prev])
+      setActiveConversationId(conversation.id)
       setMessages([])
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create conversation')
@@ -227,7 +249,7 @@ export function AIAssistant({
     setMessages(prev => [...prev, assistantMessage])
 
     try {
-      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'}/assistant/projects/${projectId}/chat`, {
+      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8003/api/v1'}/assistant/projects/${projectId}/chat`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
